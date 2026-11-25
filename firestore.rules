@@ -1,0 +1,38 @@
+rules_version = '2';
+
+// 외국인 근로자 인력관리 시스템 Firestore 보안 규칙
+// 선택 A(완전 개방형): Google 로그인을 완료한 모든 인증 사용자에게 읽기/쓰기를 허용합니다.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Firebase Authentication으로 로그인된 사용자인지 확인합니다.
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // 최고 관리자(기본 계정) 여부를 확인합니다.
+    function isSuperAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'lfactory1115@gmail.com';
+    }
+
+    // 관리자 기록 컬렉션 (로그인한 사용자는 조회 가능, 수정은 기본 관리자만 허용)
+    match /admins/{adminEmail} {
+      allow read: if isSignedIn();
+      allow write: if isSuperAdmin();
+    }
+
+    // 외국인 근로자 정보 및 하위 컬렉션(서류 이미지, 상담 타임라인)
+    match /workers/{workerId} {
+      allow read, write: if isSignedIn();
+
+      match /{subcollection}/{docId} {
+        allow read, write: if isSignedIn();
+      }
+    }
+
+    // 연계 한국 기업(구인처) 정보 컬렉션
+    match /companies/{companyId} {
+      allow read, write: if isSignedIn();
+    }
+  }
+}
