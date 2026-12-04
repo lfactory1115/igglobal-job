@@ -1,16 +1,21 @@
-// 실무에서 자주 사용하는 한국 체류자격(비자) 코드 목록입니다.
+// 실무에서 사용하는 한국 체류자격(비자) 코드 목록을 지정된 우선순위에 따라 정의합니다.
 export const VISA_TYPES = [
-  { code: "E-9", label: "E-9 (비전문취업)" },
-  { code: "E-7", label: "E-7 (특정활동)" },
-  { code: "H-2", label: "H-2 (방문취업)" },
-  { code: "F-4", label: "F-4 (재외동포)" },
-  { code: "F-2", label: "F-2 (거주)" },
-  { code: "F-5", label: "F-5 (영주)" },
-  { code: "F-6", label: "F-6 (결혼이민)" },
-  { code: "D-10", label: "D-10 (구직)" },
-  { code: "D-2", label: "D-2 (유학)" },
   { code: "D-4", label: "D-4 (일반연수)" },
-  { code: "기타", label: "기타 체류자격" }
+  { code: "D-2", label: "D-2 (학사)" },
+  { code: "D-2-3", label: "D-2-3 (석사)" },
+  { code: "D-10", label: "D-10 (구직)" },
+  { code: "E-7-1", label: "E-7-1 (특정활동)" },
+  { code: "E-7-2", label: "E-7-2" },
+  { code: "E-7-3", label: "E-7-3" },
+  { code: "E-7-4", label: "E-7-4" },
+  { code: "E-7-4R", label: "E-7-4R" },
+  { code: "E-9", label: "E-9 (비전문)" },
+  { code: "F-2-R", label: "F-2-R (거주/인구소멸)" },
+  { code: "F-2", label: "F-2" },
+  { code: "F-4", label: "F-4" },
+  { code: "F-5", label: "F-5" },
+  { code: "F-6", label: "F-6" },
+  { code: "기타", label: "기타체류자격" }
 ];
 
 // 근로자 취업 진행 상태 옵션과 UI 배지 스타일을 매핑합니다.
@@ -23,14 +28,29 @@ export const WORKER_STATUSES = [
   { value: "출국", label: "출국", badge: "neutral" }
 ];
 
-// 한국어 의사소통 수준 프리셋입니다.
+// 한국어 의사소통 및 자격 수준(TOPIK 1~6급, 사회통합 1~6급) 선택 옵션 목록입니다.
 export const KOREAN_LEVELS = [
-  "초급 (기초 회화)",
-  "중급 (업무 소통 가능)",
-  "고급 (유창함)",
-  "TOPIK 1~2급",
-  "TOPIK 3~4급",
-  "TOPIK 5~6급"
+  "TOPIK 1급",
+  "TOPIK 2급",
+  "TOPIK 3급",
+  "TOPIK 4급",
+  "TOPIK 5급",
+  "TOPIK 6급",
+  "사회통합 1급",
+  "사회통합 2급",
+  "사회통합 3급",
+  "사회통합 4급",
+  "사회통합 5급",
+  "사회통합 6급"
+];
+
+// 근로자 배치 직무/부서 선택 옵션 목록입니다.
+export const JOB_ROLES = [
+  "MCT",
+  "CNC",
+  "용접",
+  "사출",
+  "단순생산"
 ];
 
 // XSS 방지를 위해 HTML 특수문자를 안전하게 이스케이프합니다.

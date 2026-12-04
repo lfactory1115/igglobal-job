@@ -6,11 +6,12 @@ import {
   signInWithPopup,
   signOut,
   onAuthStateChanged
-} from "./firebase-config.js?v=261125_4";
+} from "./firebase-config.js?v=261204_3";
 import {
   VISA_TYPES,
   WORKER_STATUSES,
   KOREAN_LEVELS,
+  JOB_ROLES,
   escapeHtml,
   getExpiryInfo,
   getMostUrgentExpiry,
@@ -19,7 +20,7 @@ import {
   getStatusBadgeClass,
   compressImageFile,
   exportWorkersToCsv
-} from "./utils.js?v=261125_4";
+} from "./utils.js?v=261204_3";
 import {
   checkIsAdminEmail,
   subscribeWorkers,
@@ -36,8 +37,8 @@ import {
   subscribeAdmins,
   addAdminEmail,
   removeAdminEmail
-} from "./db.js?v=261125_4";
-import { printWorkerResume } from "./resume-print.js?v=261125_4";
+} from "./db.js?v=261204_3";
+import { printWorkerResume } from "./resume-print.js?v=261204_3";
 
 // 애플리케이션 전역 상태를 한곳에서 관리합니다.
 const state = {
@@ -114,6 +115,12 @@ function initSelectOptions() {
   const koreanSelect = document.getElementById("w-koreanLevel");
   KOREAN_LEVELS.forEach((level) => {
     koreanSelect.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(level)}">${escapeHtml(level)}</option>`);
+  });
+
+  // 배치 직무/부서 드롭다운에 지정된 5가지 옵션을 채웁니다.
+  const jobRoleSelect = document.getElementById("w-jobRole");
+  JOB_ROLES.forEach((role) => {
+    jobRoleSelect.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(role)}">${escapeHtml(role)}</option>`);
   });
 }
 
@@ -549,6 +556,20 @@ async function loadWorkerNotesUi(workerId) {
   }
 }
 
+// 기존에 단일 문자열로 저장된 성명을 공백 기준으로 성(last)과 이름(first)으로 분리합니다.
+function splitFullName(fullName) {
+  const normalized = String(fullName || "").trim();
+  if (!normalized) return { last: "", first: "" };
+  const parts = normalized.split(/\s+/);
+  if (parts.length === 1) {
+    return { last: parts[0], first: "" };
+  }
+  return {
+    last: parts[0],
+    first: parts.slice(1).join(" ")
+  };
+}
+
 // 근로자 등록/상세 슬라이드 드로어를 엽니다.
 async function openWorkerDrawer(workerId = null) {
   state.editingWorkerId = workerId;
@@ -559,6 +580,14 @@ async function openWorkerDrawer(workerId = null) {
     arcBackUrl: ""
   };
 
+  // 이전 드로어에서 생성된 임시(레거시) 비자, 한국어 수준, 배치 직무 옵션을 정리합니다.
+  const visaSelect = document.getElementById("w-visaType");
+  visaSelect.querySelectorAll('option[data-legacy-visa="true"]').forEach((opt) => opt.remove());
+  const koreanSelect = document.getElementById("w-koreanLevel");
+  koreanSelect.querySelectorAll('option[data-legacy-korean="true"]').forEach((opt) => opt.remove());
+  const jobRoleSelect = document.getElementById("w-jobRole");
+  jobRoleSelect.querySelectorAll('option[data-legacy-jobrole="true"]').forEach((opt) => opt.remove());
+
   dom.workerForm.reset();
   // 민감번호 입력칸은 기본 마스킹(password) 상태로 초기화합니다.
   document.getElementById("w-passportNumber").type = "password";
@@ -566,6 +595,33 @@ async function openWorkerDrawer(workerId = null) {
 
   const worker = workerId ? state.workers.find((w) => w.id === workerId) : null;
   refreshCompanySelectOptions(worker?.companyId || "");
+
+  // 기존 등록 근로자의 체류자격 코드가 현재 목록에 없는 경우 값 유실을 막기 위해 임시 옵션을 추가합니다.
+  if (worker?.visaType && !VISA_TYPES.some((item) => item.code === worker.visaType)) {
+    const legacyOpt = document.createElement("option");
+    legacyOpt.value = worker.visaType;
+    legacyOpt.textContent = `${worker.visaType} (기존 등록값)`;
+    legacyOpt.dataset.legacyVisa = "true";
+    visaSelect.appendChild(legacyOpt);
+  }
+
+  // 기존 등록 근로자의 한국어 수준이 현재 옵션 목록에 없는 경우 값 유실을 막기 위해 임시 옵션을 추가합니다.
+  if (worker?.koreanLevel && !KOREAN_LEVELS.includes(worker.koreanLevel)) {
+    const legacyKoreanOpt = document.createElement("option");
+    legacyKoreanOpt.value = worker.koreanLevel;
+    legacyKoreanOpt.textContent = `${worker.koreanLevel} (기존 등록값)`;
+    legacyKoreanOpt.dataset.legacyKorean = "true";
+    koreanSelect.appendChild(legacyKoreanOpt);
+  }
+
+  // 기존에 자유 텍스트로 저장된 배치 직무가 현재 5가지 목록에 없는 경우 값 유실을 막기 위해 임시 옵션을 추가합니다.
+  if (worker?.jobRole && !JOB_ROLES.includes(worker.jobRole)) {
+    const legacyJobRoleOpt = document.createElement("option");
+    legacyJobRoleOpt.value = worker.jobRole;
+    legacyJobRoleOpt.textContent = `${worker.jobRole} (기존 등록값)`;
+    legacyJobRoleOpt.dataset.legacyJobrole = "true";
+    jobRoleSelect.appendChild(legacyJobRoleOpt);
+  }
 
   const titleEl = document.getElementById("drawer-worker-title");
   const badgeEl = document.getElementById("drawer-worker-badge");
@@ -586,6 +642,19 @@ async function openWorkerDrawer(workerId = null) {
         el.value = worker[el.name];
       }
     });
+
+    // 성/이름 분리 이전에 등록된 단일 성명(nameKo, nameEn) 데이터를 각 입력칸에 자동 분배합니다.
+    if (!worker.nameKoLast && !worker.nameKoFirst && worker.nameKo) {
+      const ko = splitFullName(worker.nameKo);
+      document.getElementById("w-nameKoLast").value = ko.last;
+      document.getElementById("w-nameKoFirst").value = ko.first;
+    }
+    if (!worker.nameEnLast && !worker.nameEnFirst && worker.nameEn) {
+      const en = splitFullName(worker.nameEn);
+      document.getElementById("w-nameEnLast").value = en.last;
+      document.getElementById("w-nameEnFirst").value = en.first;
+    }
+
     state.editingWorkerDocs.photoUrl = worker.photoUrl || "";
   } else {
     titleEl.textContent = "신규 근로자 등록";
@@ -637,6 +706,9 @@ async function handleSaveWorker() {
       payload[el.name] = el.value.trim();
     }
   });
+  // 분리 입력받은 성과 이름을 조합하여 목록·검색·이력서 인쇄용 전체 성명 필드를 생성합니다.
+  payload.nameKo = [payload.nameKoLast, payload.nameKoFirst].filter(Boolean).join(" ").trim();
+  payload.nameEn = [payload.nameEnLast, payload.nameEnFirst].filter(Boolean).join(" ").trim();
   // 증명사진은 목록과 이력서 인쇄에 바로 표시되도록 기본 문서에도 저장합니다.
   payload.photoUrl = state.editingWorkerDocs.photoUrl || "";
 

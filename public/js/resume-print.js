@@ -1,5 +1,5 @@
 // 한국 채용 기업 전달용 A4 이력서 미리보기 및 PDF 인쇄 출력을 담당하는 모듈입니다.
-import { escapeHtml } from "./utils.js?v=261125_4";
+import { escapeHtml } from "./utils.js?v=261204_3";
 
 // 근로자 상세 정보를 바탕으로 깔끔한 A4 이력서 HTML을 생성합니다.
 export function buildResumeHtml(worker) {

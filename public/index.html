@@ -7,8 +7,8 @@
   <!-- 한국어 가독성이 뛰어난 Pretendard 웹폰트 적용 -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
   <!-- 브라우저 캐시 무효화를 위해 버전 쿼리 스트링(?v=YYMMDD_N)을 포함합니다. -->
-  <link rel="stylesheet" href="/css/variables.css?v=261125_4">
-  <link rel="stylesheet" href="/css/style.css?v=261125_4">
+  <link rel="stylesheet" href="/css/variables.css?v=261204_3">
+  <link rel="stylesheet" href="/css/style.css?v=261204_3">
 </head>
 <body>
   <!-- ==================== 관리자 Google 로그인 게이트 ==================== -->
@@ -328,13 +328,23 @@
         <div class="tab-pane" data-pane="basic">
           <h3 class="form-section-title">기본 신상 정보</h3>
           <div class="form-grid">
+            <!-- 성명(한글 또는 호칭)을 성과 이름으로 분리하여 입력받습니다. -->
             <div class="form-group">
-              <label class="form-label" for="w-nameKo">성명 (한글 또는 호칭) <span class="req">*</span></label>
-              <input type="text" id="w-nameKo" name="nameKo" class="form-input" placeholder="예: 응우옌 반 아" required />
+              <label class="form-label" for="w-nameKoLast">성 (한글 또는 호칭) <span class="req">*</span></label>
+              <input type="text" id="w-nameKoLast" name="nameKoLast" class="form-input" placeholder="예: 응우옌" required />
             </div>
             <div class="form-group">
-              <label class="form-label" for="w-nameEn">성명 (여권 영문명)</label>
-              <input type="text" id="w-nameEn" name="nameEn" class="form-input" placeholder="예: NGUYEN VAN A" />
+              <label class="form-label" for="w-nameKoFirst">이름 (한글 또는 호칭) <span class="req">*</span></label>
+              <input type="text" id="w-nameKoFirst" name="nameKoFirst" class="form-input" placeholder="예: 반 아" required />
+            </div>
+            <!-- 성명(여권 영문명)을 성과 이름으로 분리하여 입력받습니다. -->
+            <div class="form-group">
+              <label class="form-label" for="w-nameEnLast">성 (여권 영문명)</label>
+              <input type="text" id="w-nameEnLast" name="nameEnLast" class="form-input" placeholder="예: NGUYEN" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="w-nameEnFirst">이름 (여권 영문명)</label>
+              <input type="text" id="w-nameEnFirst" name="nameEnFirst" class="form-input" placeholder="예: VAN A" />
             </div>
             <div class="form-group">
               <label class="form-label" for="w-nationality">국적 <span class="req">*</span></label>
@@ -488,7 +498,10 @@
             </div>
             <div class="form-group">
               <label class="form-label" for="w-jobRole">배치 직무 / 부서</label>
-              <input type="text" id="w-jobRole" name="jobRole" class="form-input" placeholder="예: CNC 가공, 포장 출하" />
+              <!-- 지정된 5가지 배치 직무 중에서 선택할 수 있는 드롭다운입니다. -->
+              <select id="w-jobRole" name="jobRole" class="form-select">
+                <option value="">-- 선택 안 함 --</option>
+              </select>
             </div>
             <div class="form-group">
               <label class="form-label" for="w-salaryCondition">계약 급여 / 조건</label>
@@ -652,6 +665,6 @@
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- 브라우저 캐시 무효화를 위해 버전 쿼리 스트링(?v=YYMMDD_N)을 포함하여 앱 스크립트를 불러옵니다. -->
-  <script type="module" src="/js/app.js?v=261125_4"></script>
+  <script type="module" src="/js/app.js?v=261204_3"></script>
 </body>
 </html>
