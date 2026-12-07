@@ -7,8 +7,8 @@
   <!-- 한국어 가독성이 뛰어난 Pretendard 웹폰트 적용 -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
   <!-- 브라우저 캐시 무효화를 위해 버전 쿼리 스트링(?v=YYMMDD_N)을 포함합니다. -->
-  <link rel="stylesheet" href="/css/variables.css?v=261204_3">
-  <link rel="stylesheet" href="/css/style.css?v=261204_3">
+  <link rel="stylesheet" href="/css/variables.css?v=261207_10">
+  <link rel="stylesheet" href="/css/style.css?v=261207_10">
 </head>
 <body>
   <!-- ==================== 관리자 Google 로그인 게이트 ==================== -->
@@ -311,6 +311,8 @@
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
           <button type="button" id="btn-print-resume" class="btn btn-secondary btn-sm hidden">A4 이력서 인쇄/PDF</button>
+          <!-- 등록된 서류 사본 이미지만 별도로 A4 인쇄/PDF 출력하는 버튼입니다. -->
+          <button type="button" id="btn-print-docs" class="btn btn-secondary btn-sm hidden">서류 인쇄/PDF</button>
           <button type="button" id="btn-close-drawer" class="btn-icon" aria-label="닫기">✕</button>
         </div>
       </div>
@@ -365,13 +367,33 @@
               <label class="form-label" for="w-status">현재 진행 상태</label>
               <select id="w-status" name="status" class="form-select"></select>
             </div>
+            <!-- 신체 정보(키, 몸무게) 및 혼인·가족 사항을 성별 아래에 순차적으로 입력받습니다. -->
+            <div class="form-group">
+              <label class="form-label" for="w-height">키 (cm)</label>
+              <input type="number" id="w-height" name="height" class="form-input" min="0" max="300" step="0.1" placeholder="예: 175" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="w-weight">몸무게 (kg)</label>
+              <input type="number" id="w-weight" name="weight" class="form-input" min="0" max="300" step="0.1" placeholder="예: 70" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="w-maritalStatus">결혼 상태</label>
+              <select id="w-maritalStatus" name="maritalStatus" class="form-select">
+                <option value="">-- 선택 안 함 --</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="w-familyInfo">가족 사항</label>
+              <input type="text" id="w-familyInfo" name="familyInfo" class="form-input" placeholder="예: 배우자 1명, 자녀 2명" />
+            </div>
             <div class="form-group">
               <label class="form-label" for="w-phone">국내 연락처</label>
               <input type="tel" id="w-phone" name="phone" class="form-input" placeholder="010-0000-0000" />
             </div>
             <div class="form-group">
-              <label class="form-label" for="w-emergencyContact">비상 연락처 (가족/본국)</label>
-              <input type="text" id="w-emergencyContact" name="emergencyContact" class="form-input" placeholder="관계 및 연락처" />
+              <!-- 근로자 이메일 주소를 입력받는 항목입니다. -->
+              <label class="form-label" for="w-email">E-Mail</label>
+              <input type="email" id="w-email" name="email" class="form-input" placeholder="예: example@email.com" />
             </div>
             <div class="form-group">
               <label class="form-label" for="w-koreanLevel">한국어 수준</label>
@@ -393,7 +415,8 @@
           <h3 class="form-section-title">체류자격(비자) 정보</h3>
           <div class="form-grid">
             <div class="form-group">
-              <label class="form-label" for="w-visaType">체류자격 (비자 종류)</label>
+              <!-- 체류자격(비자) 선택 항목의 표시 라벨을 '비자 종류'로 간결하게 표시합니다. -->
+              <label class="form-label" for="w-visaType">비자 종류</label>
               <select id="w-visaType" name="visaType" class="form-select"></select>
             </div>
             <div class="form-group">
@@ -447,16 +470,26 @@
 
         <!-- 탭 3: 이력서 · 경력 · 자격 -->
         <div class="tab-pane hidden" data-pane="resume">
-          <h3 class="form-section-title">학력 및 희망 취업 조건</h3>
+          <!-- 학력 정보 영역: 최종 학력과 상세 학력 사항(재학기간, 학교명, 전공, 소재지)을 함께 관리합니다. -->
+          <h3 class="form-section-title">학력 정보</h3>
           <div class="form-grid">
-            <div class="form-group">
+            <div class="form-group full">
               <label class="form-label" for="w-education">최종 학력</label>
               <input type="text" id="w-education" name="education" class="form-input" placeholder="예: 전문대 졸업 (기계공학)" />
             </div>
-            <div class="form-group">
-              <label class="form-label" for="w-desiredJob">희망 직종</label>
-              <input type="text" id="w-desiredJob" name="desiredJob" class="form-input" placeholder="예: 제조 생산직, 용접, 물류" />
+            <div class="form-group full">
+              <div class="form-label">
+                <span>학력 사항 (재학기간 · 학교명 · 전공 · 소재지)</span>
+                <button type="button" id="btn-add-education" class="btn btn-secondary btn-sm">+ 학력 추가</button>
+              </div>
+              <!-- 재학기간, 학교명, 전공, 소재지 4개 항목을 행 단위로 동적 추가/삭제하는 영역입니다. -->
+              <div id="education-history-list" class="edu-history-list"></div>
             </div>
+          </div>
+
+          <!-- 희망 취업 조건 및 경력 영역: 희망 근무 지역·급여와 함께 희망 직종을 배치합니다. -->
+          <h3 class="form-section-title">희망 취업 조건 및 경력</h3>
+          <div class="form-grid">
             <div class="form-group">
               <label class="form-label" for="w-desiredRegion">희망 근무 지역</label>
               <input type="text" id="w-desiredRegion" name="desiredRegion" class="form-input" placeholder="예: 경기 화성, 충남 천안" />
@@ -466,12 +499,24 @@
               <input type="text" id="w-desiredSalary" name="desiredSalary" class="form-input" placeholder="예: 월 280만 원 이상" />
             </div>
             <div class="form-group full">
-              <label class="form-label" for="w-careerHistory">주요 경력 사항 (본국 및 한국 근무 이력)</label>
-              <textarea id="w-careerHistory" name="careerHistory" class="form-textarea" placeholder="회사명 / 담당 업무 / 근무 기간을 줄바꿈으로 입력하세요."></textarea>
+              <label class="form-label" for="w-desiredJob">희망 직종</label>
+              <input type="text" id="w-desiredJob" name="desiredJob" class="form-input" placeholder="예: 제조 생산직, 용접, 물류" />
             </div>
             <div class="form-group full">
-              <label class="form-label" for="w-certifications">보유 자격증 및 면허</label>
-              <textarea id="w-certifications" name="certifications" class="form-textarea" placeholder="예: 지게차 운전기능사, 용접 기능사, 1종 보통 운전면허"></textarea>
+              <div class="form-label">
+                <span>주요 경력 사항 (근무회사 · 근무기간 · 부서/직책 · 근무상태(퇴사이유))</span>
+                <button type="button" id="btn-add-career" class="btn btn-secondary btn-sm">+ 경력 추가</button>
+              </div>
+              <!-- 근무회사, 근무기간, 부서/직책, 근무상태(퇴사이유) 4개 항목을 행 단위로 동적 추가/삭제하는 영역입니다. -->
+              <div id="career-history-list" class="edu-history-list"></div>
+            </div>
+            <div class="form-group full">
+              <div class="form-label">
+                <span>보유 자격증 및 면허 (자격 종류 · 발급 기관 · 취득 일자 · 기타 사항)</span>
+                <button type="button" id="btn-add-certification" class="btn btn-secondary btn-sm">+ 자격 추가</button>
+              </div>
+              <!-- 자격 종류, 발급 기관, 취득 일자, 기타 사항 4개 항목을 행 단위로 동적 추가/삭제하는 영역입니다. -->
+              <div id="certification-history-list" class="edu-history-list"></div>
             </div>
             <div class="form-group full">
               <label class="form-label" for="w-selfIntro">자기소개 및 특이사항 (신체 건강, 교대근무 가능 여부 등)</label>
@@ -645,6 +690,46 @@
     </div>
   </div>
 
+  <!-- ==================== 연계 기업 소속 직원 목록 모달 ==================== -->
+  <div id="company-workers-modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="company-workers-modal-title">
+      <div class="modal-header">
+        <div class="drawer-title-group">
+          <h2 id="company-workers-modal-title" class="card-title">소속 직원 목록</h2>
+          <span id="company-workers-modal-count" class="pill pill-info tabular">0명</span>
+        </div>
+        <button type="button" id="btn-close-company-workers-modal" class="btn-icon" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body" style="padding: 0;">
+        <!-- 선택된 기업에 소속된 직원 목록을 테이블 형태로 표시합니다. 행 클릭 시 상세 드로어로 이동합니다. -->
+        <div id="company-workers-modal-body"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-cancel-company-workers-modal" class="btn btn-secondary">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 서류 이미지 삭제 경고 확인 모달 ==================== -->
+  <div id="doc-delete-confirm-backdrop" class="modal-backdrop hidden">
+    <div class="modal-box" style="max-width: 420px;" role="alertdialog" aria-modal="true" aria-labelledby="doc-delete-confirm-title">
+      <div class="modal-header">
+        <h2 id="doc-delete-confirm-title" class="card-title">서류 이미지 삭제 확인</h2>
+        <button type="button" id="btn-close-doc-delete-modal" class="btn-icon" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="doc-delete-confirm-message" style="margin: 0; line-height: 1.6; color: var(--text-primary);"></p>
+        <p style="margin: 8px 0 0; font-size: 12px; color: var(--text-muted);">
+          삭제 후 하단의 '저장하기' 버튼을 눌러야 변경사항이 최종 저장됩니다.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-doc-delete-no" class="btn btn-secondary">아니오</button>
+        <button type="button" id="btn-doc-delete-yes" class="btn btn-danger">예</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== 서류 이미지 확대 보기 라이트박스 ==================== -->
   <div id="lightbox-backdrop" class="modal-backdrop hidden">
     <div class="modal-box wide">
@@ -665,6 +750,6 @@
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- 브라우저 캐시 무효화를 위해 버전 쿼리 스트링(?v=YYMMDD_N)을 포함하여 앱 스크립트를 불러옵니다. -->
-  <script type="module" src="/js/app.js?v=261204_3"></script>
+  <script type="module" src="/js/app.js?v=261207_10"></script>
 </body>
 </html>

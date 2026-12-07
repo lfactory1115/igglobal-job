@@ -786,6 +786,20 @@ button {
   gap: 10px;
 }
 
+/* 클릭 가능한 배지형 버튼(취업 인원 N명 등)에 호버 강조 효과를 적용합니다. */
+.pill-clickable {
+  cursor: pointer;
+  border: 1px solid rgba(37, 99, 235, 0.25);
+  transition: all 0.15s ease;
+}
+
+.pill-clickable:hover {
+  background: var(--brand-600);
+  color: #ffffff;
+  border-color: var(--brand-600);
+  transform: translateY(-1px);
+}
+
 .company-card h3 {
   font-size: 16px;
   font-weight: 700;
@@ -966,6 +980,43 @@ button {
   padding: 4px;
 }
 
+/* 학력 사항 동적 입력 목록 (재학기간 · 학교명 · 전공 · 소재지) */
+.edu-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.edu-history-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+}
+
+.edu-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.edu-field-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.edu-remove-btn {
+  height: 36px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
 /* 서류 이미지 업로드 카드 */
 .doc-grid {
   display: grid;
@@ -1120,7 +1171,7 @@ button {
 .resume-preview-paper {
   background: #ffffff;
   color: #111827;
-  padding: 28px;
+  padding: 20px;
   border: 1px solid var(--border-light);
 }
 
@@ -1129,19 +1180,19 @@ button {
   font-size: 24px;
   font-weight: 800;
   letter-spacing: 0.25em;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 
 .resume-top-grid {
   display: grid;
-  grid-template-columns: 120px 1fr;
-  gap: 16px;
-  margin-bottom: 16px;
+  grid-template-columns: 116px 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
 }
 
 .resume-photo-box {
-  width: 120px;
-  height: 150px;
+  width: 116px;
+  height: 148px;
   border: 1px solid #94a3b8;
   display: flex;
   align-items: center;
@@ -1161,21 +1212,30 @@ button {
   width: 100%;
   border-collapse: collapse;
   margin-bottom: 14px;
-  font-size: 13px;
+  font-size: 12.5px;
+  /* colgroup으로 지정한 항목명/입력내용 비율이 정확히 유지되도록 고정 레이아웃을 사용합니다. */
+  table-layout: fixed;
 }
 
 .resume-table th,
 .resume-table td {
   border: 1px solid #cbd5e1;
-  padding: 8px 10px;
+  padding: 7px 8px;
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
+  word-break: break-word;
 }
 
 .resume-table th {
-  background: #f1f5f9;
+  /* 입력 내용 셀(흰색)과 구분되도록 항목명 셀에 흐린 블루-그레이 배경을 적용합니다. */
+  background: #e8eef7;
+  color: #1e293b;
+  font-size: 12px;
   font-weight: 600;
-  width: 125px;
+  white-space: nowrap;
+  /* 브라우저 인쇄 및 PDF 저장 시에도 항목명 배경색이 생략되지 않고 그대로 출력되도록 강제합니다. */
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 
 .resume-section-heading {
@@ -1184,6 +1244,52 @@ button {
   margin: 16px 0 8px;
   padding-left: 8px;
   border-left: 3px solid #2563eb;
+  /* 인쇄 시 섹션 제목만 페이지 하단에 남고 표가 다음 페이지로 분리되는 현상을 방지합니다. */
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+/* 서류 사본 전용 A4 인쇄 레이아웃 */
+.doc-print-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.doc-print-card {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  overflow: hidden;
+  /* 서류 사본 이미지가 인쇄 페이지 경계에서 반으로 잘리지 않도록 보호합니다. */
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.doc-print-card-header {
+  background: #e8eef7;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 12px;
+  border-bottom: 1px solid #cbd5e1;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.doc-print-img-wrap {
+  padding: 14px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.doc-print-img-wrap img {
+  max-width: 100%;
+  max-height: 360px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
 }
 
 @media print {
@@ -1204,6 +1310,9 @@ button {
     width: 100%;
     padding: 0;
     margin: 0;
+    /* 인쇄 영역 전체의 배경색과 강조 테두리 색상이 PDF 출력에 유지되도록 설정합니다. */
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }
 
@@ -1235,6 +1344,14 @@ button {
   .form-grid,
   .doc-grid {
     grid-template-columns: 1fr;
+  }
+  /* 모바일 화면에서는 학력 사항 입력 행을 2열로 줄바꿈하여 가독성을 확보합니다. */
+  .edu-history-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .edu-remove-btn {
+    grid-column: 1 / -1;
+    justify-self: end;
   }
   .topbar {
     padding: 0 16px;

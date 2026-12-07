@@ -12,7 +12,7 @@ import {
   orderBy,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
-import { db, SUPER_ADMIN_EMAIL } from "./firebase-config.js?v=261204_3";
+import { db, SUPER_ADMIN_EMAIL } from "./firebase-config.js?v=261207_10";
 
 // 선택 A 정책에 따라 Google 로그인을 완료한 모든 계정의 접근을 허용합니다.
 export async function checkIsAdminEmail(email) {

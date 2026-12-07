@@ -6,12 +6,13 @@ import {
   signInWithPopup,
   signOut,
   onAuthStateChanged
-} from "./firebase-config.js?v=261204_3";
+} from "./firebase-config.js?v=261207_10";
 import {
   VISA_TYPES,
   WORKER_STATUSES,
   KOREAN_LEVELS,
   JOB_ROLES,
+  MARITAL_STATUSES,
   escapeHtml,
   getExpiryInfo,
   getMostUrgentExpiry,
@@ -20,7 +21,7 @@ import {
   getStatusBadgeClass,
   compressImageFile,
   exportWorkersToCsv
-} from "./utils.js?v=261204_3";
+} from "./utils.js?v=261207_10";
 import {
   checkIsAdminEmail,
   subscribeWorkers,
@@ -37,8 +38,8 @@ import {
   subscribeAdmins,
   addAdminEmail,
   removeAdminEmail
-} from "./db.js?v=261204_3";
-import { printWorkerResume } from "./resume-print.js?v=261204_3";
+} from "./db.js?v=261207_10";
+import { printWorkerResume, printWorkerDocuments } from "./resume-print.js?v=261207_10";
 
 // 애플리케이션 전역 상태를 한곳에서 관리합니다.
 const state = {
@@ -61,7 +62,16 @@ const state = {
     arcBackUrl: ""
   },
   editingCompanyId: null,
+  pendingDeleteDocKey: null,
   unsubscribers: []
+};
+
+// 서류 사본 키에 대응하는 한글 항목명을 정의합니다.
+const DOC_LABELS = {
+  photoUrl: "증명사진",
+  passportImageUrl: "여권 사본",
+  arcFrontUrl: "외국인등록증 (앞면)",
+  arcBackUrl: "외국인등록증 (뒷면)"
 };
 
 // 주요 DOM 요소를 캐싱합니다.
@@ -81,6 +91,7 @@ const dom = {
   workerForm: document.getElementById("worker-form"),
   companyModalBackdrop: document.getElementById("company-modal-backdrop"),
   companyForm: document.getElementById("company-form"),
+  companyWorkersModalBackdrop: document.getElementById("company-workers-modal-backdrop"),
   lightboxBackdrop: document.getElementById("lightbox-backdrop"),
   lightboxImg: document.getElementById("lightbox-img"),
   lightboxTitle: document.getElementById("lightbox-title"),
@@ -121,6 +132,12 @@ function initSelectOptions() {
   const jobRoleSelect = document.getElementById("w-jobRole");
   JOB_ROLES.forEach((role) => {
     jobRoleSelect.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(role)}">${escapeHtml(role)}</option>`);
+  });
+
+  // 결혼 상태 드롭다운에 정의된 선택 옵션을 채웁니다.
+  const maritalSelect = document.getElementById("w-maritalStatus");
+  MARITAL_STATUSES.forEach((status) => {
+    maritalSelect.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(status)}">${escapeHtml(status)}</option>`);
   });
 }
 
@@ -180,6 +197,7 @@ function getFilteredWorkers() {
       w.arcNumber,
       w.companyName,
       w.phone,
+      w.email,
       w.jobRole
     ]
       .filter(Boolean)
@@ -415,7 +433,8 @@ function renderCompaniesGrid() {
               <h3>${escapeHtml(c.name)}</h3>
               <span class="worker-name-en">${escapeHtml(c.industry || "업종 미입력")}</span>
             </div>
-            <span class="pill pill-info tabular">배정 ${assignedCount}명</span>
+            <!-- 클릭 시 해당 기업에 소속된 직원 목록 모달을 여는 취업 인원 버튼입니다. -->
+            <button type="button" class="pill pill-info pill-clickable tabular" data-view-company-workers="${escapeHtml(c.id)}" title="소속 직원 목록 보기">취업 인원 ${assignedCount}명</button>
           </div>
           <div class="company-meta-list">
             <div>담당자: ${escapeHtml(c.manager || "-")} (${escapeHtml(c.phone || "-")})</div>
@@ -570,6 +589,119 @@ function splitFullName(fullName) {
   };
 }
 
+// 이력서 탭에서 사용하는 3가지 동적 목록(학력, 경력, 자격증)의 필드 스키마 정의입니다.
+const DYNAMIC_LIST_CONFIGS = {
+  education: {
+    containerId: "education-history-list",
+    fields: [
+      { key: "period", label: "재학기간", placeholder: "예: 2018.03 ~ 2022.02" },
+      { key: "school", label: "학교명", placeholder: "예: 하노이 공과대학교" },
+      { key: "major", label: "전공", placeholder: "예: 기계공학" },
+      { key: "location", label: "소재지", placeholder: "예: 베트남 하노이" }
+    ]
+  },
+  career: {
+    containerId: "career-history-list",
+    fields: [
+      { key: "company", label: "근무회사", placeholder: "예: (주)대한정밀" },
+      { key: "period", label: "근무기간", placeholder: "예: 2021.03 ~ 2024.02" },
+      { key: "role", label: "부서/직책", placeholder: "예: 생산팀 / 사원" },
+      { key: "statusReason", label: "근무상태(퇴사이유)", placeholder: "예: 계약만료, 재직중" }
+    ]
+  },
+  certification: {
+    containerId: "certification-history-list",
+    fields: [
+      { key: "type", label: "자격 종류", placeholder: "예: 지게차 운전기능사" },
+      { key: "issuer", label: "발급 기관", placeholder: "예: 한국산업인력공단" },
+      { key: "acquiredDate", label: "취득 일자", placeholder: "예: 2023.06.15" },
+      { key: "note", label: "기타 사항", placeholder: "예: 1종 보통, 자격번호 등" }
+    ]
+  }
+};
+
+// 지정된 동적 목록 유형(education, career, certification)에 맞는 단일 입력 행 DOM 요소를 생성합니다.
+function createDynamicRowElement(listType, entry = {}) {
+  const config = DYNAMIC_LIST_CONFIGS[listType];
+  const row = document.createElement("div");
+  row.className = "edu-history-row";
+
+  config.fields.forEach(({ key, label, placeholder }) => {
+    const wrap = document.createElement("div");
+    wrap.className = "edu-field";
+
+    const labelEl = document.createElement("span");
+    labelEl.className = "edu-field-label";
+    labelEl.textContent = label;
+
+    const inputEl = document.createElement("input");
+    inputEl.type = "text";
+    inputEl.className = "form-input";
+    inputEl.dataset.rowField = key;
+    inputEl.placeholder = placeholder;
+    inputEl.value = entry[key] || "";
+
+    wrap.appendChild(labelEl);
+    wrap.appendChild(inputEl);
+    row.appendChild(wrap);
+  });
+
+  // 행 단위 삭제 버튼을 배치합니다.
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "btn btn-danger btn-sm edu-remove-btn";
+  removeBtn.dataset.removeDynamicRow = listType;
+  removeBtn.textContent = "삭제";
+  row.appendChild(removeBtn);
+
+  return row;
+}
+
+// 전달받은 배열 데이터를 해당 동적 목록 컨테이너에 렌더링합니다. 비어 있으면 빈 입력 행 1개를 기본 제공합니다.
+function renderDynamicRows(listType, items = []) {
+  const config = DYNAMIC_LIST_CONFIGS[listType];
+  const container = document.getElementById(config.containerId);
+  if (!container) return;
+  container.innerHTML = "";
+
+  const list = Array.isArray(items) && items.length > 0 ? items : [{}];
+  list.forEach((entry) => {
+    container.appendChild(createDynamicRowElement(listType, entry));
+  });
+}
+
+// 현재 폼의 동적 목록에서 입력된 행들을 객체 배열로 수집합니다. (모든 칸이 비어 있는 행은 제외)
+function collectDynamicEntries(listType) {
+  const config = DYNAMIC_LIST_CONFIGS[listType];
+  const container = document.getElementById(config.containerId);
+  if (!container) return [];
+
+  const result = [];
+  container.querySelectorAll(".edu-history-row").forEach((row) => {
+    const entry = {};
+    let hasValue = false;
+    config.fields.forEach(({ key }) => {
+      const val = row.querySelector(`[data-row-field="${key}"]`)?.value.trim() || "";
+      entry[key] = val;
+      if (val) hasValue = true;
+    });
+    if (hasValue) {
+      result.push(entry);
+    }
+  });
+  return result;
+}
+
+// 과거 자유 텍스트로 저장된 경력/자격증 문자열을 줄바꿈 단위로 분해해 첫 번째 컬럼에 복원합니다.
+function parseLegacyTextEntries(text, primaryKey) {
+  if (!text || typeof text !== "string") return [];
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => ({ [primaryKey]: line }));
+}
+
 // 근로자 등록/상세 슬라이드 드로어를 엽니다.
 async function openWorkerDrawer(workerId = null) {
   state.editingWorkerId = workerId;
@@ -580,13 +712,15 @@ async function openWorkerDrawer(workerId = null) {
     arcBackUrl: ""
   };
 
-  // 이전 드로어에서 생성된 임시(레거시) 비자, 한국어 수준, 배치 직무 옵션을 정리합니다.
+  // 이전 드로어에서 생성된 임시(레거시) 비자, 한국어 수준, 배치 직무, 결혼 상태 옵션을 정리합니다.
   const visaSelect = document.getElementById("w-visaType");
   visaSelect.querySelectorAll('option[data-legacy-visa="true"]').forEach((opt) => opt.remove());
   const koreanSelect = document.getElementById("w-koreanLevel");
   koreanSelect.querySelectorAll('option[data-legacy-korean="true"]').forEach((opt) => opt.remove());
   const jobRoleSelect = document.getElementById("w-jobRole");
   jobRoleSelect.querySelectorAll('option[data-legacy-jobrole="true"]').forEach((opt) => opt.remove());
+  const maritalSelect = document.getElementById("w-maritalStatus");
+  maritalSelect.querySelectorAll('option[data-legacy-marital="true"]').forEach((opt) => opt.remove());
 
   dom.workerForm.reset();
   // 민감번호 입력칸은 기본 마스킹(password) 상태로 초기화합니다.
@@ -623,10 +757,20 @@ async function openWorkerDrawer(workerId = null) {
     jobRoleSelect.appendChild(legacyJobRoleOpt);
   }
 
+  // 기존 등록 근로자의 결혼 상태 값이 현재 옵션 목록에 없는 경우 값 유실을 막기 위해 임시 옵션을 추가합니다.
+  if (worker?.maritalStatus && !MARITAL_STATUSES.includes(worker.maritalStatus)) {
+    const legacyMaritalOpt = document.createElement("option");
+    legacyMaritalOpt.value = worker.maritalStatus;
+    legacyMaritalOpt.textContent = `${worker.maritalStatus} (기존 등록값)`;
+    legacyMaritalOpt.dataset.legacyMarital = "true";
+    maritalSelect.appendChild(legacyMaritalOpt);
+  }
+
   const titleEl = document.getElementById("drawer-worker-title");
   const badgeEl = document.getElementById("drawer-worker-badge");
   const deleteBtn = document.getElementById("btn-delete-worker");
   const printBtn = document.getElementById("btn-print-resume");
+  const printDocsBtn = document.getElementById("btn-print-docs");
 
   if (worker) {
     titleEl.textContent = `${worker.nameKo || "근로자"} 상세 정보`;
@@ -635,6 +779,7 @@ async function openWorkerDrawer(workerId = null) {
     badgeEl.classList.remove("hidden");
     deleteBtn.classList.remove("hidden");
     printBtn.classList.remove("hidden");
+    printDocsBtn.classList.remove("hidden");
 
     // 폼 필드 이름과 동일한 키를 일괄 바인딩합니다.
     Array.from(dom.workerForm.elements).forEach((el) => {
@@ -656,12 +801,29 @@ async function openWorkerDrawer(workerId = null) {
     }
 
     state.editingWorkerDocs.photoUrl = worker.photoUrl || "";
+    // 기존에 저장된 학력·경력·자격증 배열을 동적 입력 행으로 복원합니다. (과거 자유 텍스트 데이터도 자동 호환)
+    renderDynamicRows("education", worker.educationHistory || []);
+    const careerItems =
+      Array.isArray(worker.careerEntries) && worker.careerEntries.length > 0
+        ? worker.careerEntries
+        : parseLegacyTextEntries(worker.careerHistory, "company");
+    renderDynamicRows("career", careerItems);
+
+    const certItems =
+      Array.isArray(worker.certificationEntries) && worker.certificationEntries.length > 0
+        ? worker.certificationEntries
+        : parseLegacyTextEntries(worker.certifications, "type");
+    renderDynamicRows("certification", certItems);
   } else {
     titleEl.textContent = "신규 근로자 등록";
     badgeEl.classList.add("hidden");
     deleteBtn.classList.add("hidden");
     printBtn.classList.add("hidden");
+    printDocsBtn.classList.add("hidden");
     document.getElementById("w-status").value = "구직대기";
+    renderDynamicRows("education", []);
+    renderDynamicRows("career", []);
+    renderDynamicRows("certification", []);
   }
 
   refreshFormExpiryBadges();
@@ -709,6 +871,16 @@ async function handleSaveWorker() {
   // 분리 입력받은 성과 이름을 조합하여 목록·검색·이력서 인쇄용 전체 성명 필드를 생성합니다.
   payload.nameKo = [payload.nameKoLast, payload.nameKoFirst].filter(Boolean).join(" ").trim();
   payload.nameEn = [payload.nameEnLast, payload.nameEnFirst].filter(Boolean).join(" ").trim();
+  // 동적 입력된 학력·경력·자격증 목록을 구조화 배열로 저장하고, 하위 호환 요약 문자열도 함께 동기화합니다.
+  payload.educationHistory = collectDynamicEntries("education");
+  payload.careerEntries = collectDynamicEntries("career");
+  payload.careerHistory = payload.careerEntries
+    .map((c) => [c.company, c.period, c.role, c.statusReason].filter(Boolean).join(" / "))
+    .join("\n");
+  payload.certificationEntries = collectDynamicEntries("certification");
+  payload.certifications = payload.certificationEntries
+    .map((c) => [c.type, c.issuer, c.acquiredDate, c.note].filter(Boolean).join(" / "))
+    .join("\n");
   // 증명사진은 목록과 이력서 인쇄에 바로 표시되도록 기본 문서에도 저장합니다.
   payload.photoUrl = state.editingWorkerDocs.photoUrl || "";
 
@@ -752,6 +924,82 @@ function openCompanyModal(companyId = null) {
   }
 
   dom.companyModalBackdrop.classList.remove("hidden");
+}
+
+// 선택한 연계 기업에 소속된 직원 목록 모달을 엽니다.
+function openCompanyWorkersModal(companyId) {
+  const company = state.companies.find((c) => c.id === companyId);
+  if (!company) return;
+
+  const assignedWorkers = state.workers.filter(
+    (w) => w.companyId === company.id || (w.companyName && w.companyName === company.name)
+  );
+
+  document.getElementById("company-workers-modal-title").textContent = `${company.name} 소속 직원 목록`;
+  document.getElementById("company-workers-modal-count").textContent = `총 ${assignedWorkers.length}명`;
+
+  const bodyEl = document.getElementById("company-workers-modal-body");
+  if (assignedWorkers.length === 0) {
+    bodyEl.innerHTML = `
+      <div class="empty-state" style="padding: 40px 20px;">
+        <h3>소속된 직원이 없습니다</h3>
+        <p>근로자 상세 정보의 '4. 취업기업·메모' 탭에서 이 기업을 선택하면 여기에 표시됩니다.</p>
+      </div>
+    `;
+  } else {
+    const rowsHtml = assignedWorkers
+      .map((w) => {
+        const initial = (w.nameKo || w.nameEn || "?").slice(0, 1);
+        const thumb = w.photoUrl
+          ? `<img src="${escapeHtml(w.photoUrl)}" alt="${escapeHtml(w.nameKo)}" />`
+          : escapeHtml(initial);
+        return `
+          <tr data-open-worker="${escapeHtml(w.id)}" title="클릭하여 직원 상세 정보 열기">
+            <td>
+              <div class="worker-cell">
+                <div class="worker-thumb">${thumb}</div>
+                <div>
+                  <div class="worker-name-ko">${escapeHtml(w.nameKo || "-")}</div>
+                  <div class="worker-name-en">${escapeHtml(w.nameEn || "-")}</div>
+                </div>
+              </div>
+            </td>
+            <td>
+              <div>${escapeHtml(w.nationality || "-")}</div>
+              <div class="worker-name-en tabular">${escapeHtml(w.phone || "-")}</div>
+            </td>
+            <td>
+              <div><strong>${escapeHtml(w.visaType || "-")}</strong></div>
+              <div class="worker-name-en">${escapeHtml(w.jobRole || "직무 미지정")}</div>
+            </td>
+            <td class="tabular">${escapeHtml(w.hireDate || "-")}</td>
+            <td>
+              <span class="pill ${getStatusBadgeClass(w.status)}">${escapeHtml(w.status || "구직대기")}</span>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    bodyEl.innerHTML = `
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>근로자</th>
+              <th>국적 / 연락처</th>
+              <th>비자 / 배치 직무</th>
+              <th>입사일</th>
+              <th>진행 상태</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  dom.companyWorkersModalBackdrop.classList.remove("hidden");
 }
 
 // 기업 정보를 저장합니다.
@@ -887,8 +1135,64 @@ function bindEvents() {
     Array.from(dom.workerForm.elements).forEach((el) => {
       if (el.name) payload[el.name] = el.value.trim();
     });
+    // 분리 입력된 성과 이름을 조합하여 이력서 출력용 전체 성명을 구성합니다.
+    payload.nameKo = [payload.nameKoLast, payload.nameKoFirst].filter(Boolean).join(" ").trim();
+    payload.nameEn = [payload.nameEnLast, payload.nameEnFirst].filter(Boolean).join(" ").trim();
+    // 현재 화면에 입력된 학력·경력·자격증 목록을 이력서 인쇄 데이터에 포함합니다.
+    payload.educationHistory = collectDynamicEntries("education");
+    payload.careerEntries = collectDynamicEntries("career");
+    payload.certificationEntries = collectDynamicEntries("certification");
     payload.photoUrl = state.editingWorkerDocs.photoUrl || "";
     printWorkerResume(payload);
+  });
+
+  // 등록된 서류 사본 이미지만 선별하여 A4 인쇄/PDF 출력을 실행합니다.
+  document.getElementById("btn-print-docs").addEventListener("click", () => {
+    const hasAnyDoc = Object.values(state.editingWorkerDocs).some((url) => Boolean(url));
+    if (!hasAnyDoc) {
+      showToast("인쇄할 등록된 서류 이미지가 없습니다.", true);
+      return;
+    }
+
+    const payload = {};
+    Array.from(dom.workerForm.elements).forEach((el) => {
+      if (el.name) payload[el.name] = el.value.trim();
+    });
+    payload.nameKo = [payload.nameKoLast, payload.nameKoFirst].filter(Boolean).join(" ").trim();
+    payload.nameEn = [payload.nameEnLast, payload.nameEnFirst].filter(Boolean).join(" ").trim();
+    printWorkerDocuments(payload, state.editingWorkerDocs);
+  });
+
+  // 학력·경력·자격증 동적 목록의 행 추가 및 행 삭제 이벤트를 일괄 등록합니다.
+  const dynamicListBindings = [
+    { type: "education", addBtnId: "btn-add-education" },
+    { type: "career", addBtnId: "btn-add-career" },
+    { type: "certification", addBtnId: "btn-add-certification" }
+  ];
+  dynamicListBindings.forEach(({ type, addBtnId }) => {
+    const config = DYNAMIC_LIST_CONFIGS[type];
+    const addBtn = document.getElementById(addBtnId);
+    const container = document.getElementById(config.containerId);
+    if (addBtn && container) {
+      addBtn.addEventListener("click", () => {
+        container.appendChild(createDynamicRowElement(type));
+      });
+      // 최소 1행은 유지하며 마지막 행 삭제 시 입력값만 초기화합니다.
+      container.addEventListener("click", (e) => {
+        const removeBtn = e.target.closest(`[data-remove-dynamic-row="${type}"]`);
+        if (!removeBtn) return;
+        const row = removeBtn.closest(".edu-history-row");
+        if (!row) return;
+
+        if (container.querySelectorAll(".edu-history-row").length <= 1) {
+          row.querySelectorAll("input").forEach((input) => {
+            input.value = "";
+          });
+        } else {
+          row.remove();
+        }
+      });
+    }
   });
 
   document.querySelectorAll(".drawer-tabs .tab-btn").forEach((btn) => {
@@ -934,14 +1238,39 @@ function bindEvents() {
     });
   });
 
-  // 서류 이미지 삭제 버튼
+  // 서류 이미지 삭제 버튼: 등록된 이미지가 있을 때만 경고 확인 모달을 띄웁니다.
+  const docDeleteBackdrop = document.getElementById("doc-delete-confirm-backdrop");
+  const docDeleteMessage = document.getElementById("doc-delete-confirm-message");
+  const closeDocDeleteModal = () => {
+    state.pendingDeleteDocKey = null;
+    docDeleteBackdrop.classList.add("hidden");
+  };
+
   document.querySelectorAll(".doc-clear-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const key = btn.dataset.docKey;
-      state.editingWorkerDocs[key] = "";
-      renderDocPreviews();
+      // 등록된 이미지가 없으면 경고창을 띄우지 않습니다.
+      if (!key || !state.editingWorkerDocs[key]) return;
+      state.pendingDeleteDocKey = key;
+      const docLabel = DOC_LABELS[key] || "서류";
+      docDeleteMessage.textContent = `등록된 '${docLabel}' 이미지를 삭제하시겠습니까?`;
+      docDeleteBackdrop.classList.remove("hidden");
     });
   });
+
+  // 경고 확인 모달에서 '예'를 클릭한 경우에만 이미지를 삭제합니다.
+  document.getElementById("btn-doc-delete-yes").addEventListener("click", () => {
+    const key = state.pendingDeleteDocKey;
+    if (key) {
+      state.editingWorkerDocs[key] = "";
+      renderDocPreviews();
+      showToast(`${DOC_LABELS[key] || "서류"} 이미지가 삭제되었습니다. '저장하기'를 눌러 반영하세요.`);
+    }
+    closeDocDeleteModal();
+  });
+
+  document.getElementById("btn-doc-delete-no").addEventListener("click", closeDocDeleteModal);
+  document.getElementById("btn-close-doc-delete-modal").addEventListener("click", closeDocDeleteModal);
 
   // 서류 이미지 클릭 시 크게 보기 라이트박스 열기
   document.querySelectorAll("[data-preview-doc]").forEach((box) => {
@@ -982,6 +1311,13 @@ function bindEvents() {
   document.getElementById("btn-cancel-company-modal").addEventListener("click", () => {
     dom.companyModalBackdrop.classList.add("hidden");
   });
+  // 연계 기업 소속 직원 목록 모달 닫기 버튼
+  document.getElementById("btn-close-company-workers-modal").addEventListener("click", () => {
+    dom.companyWorkersModalBackdrop.classList.add("hidden");
+  });
+  document.getElementById("btn-cancel-company-workers-modal").addEventListener("click", () => {
+    dom.companyWorkersModalBackdrop.classList.add("hidden");
+  });
   document.getElementById("btn-save-company").addEventListener("click", handleSaveCompany);
   document.getElementById("btn-delete-company").addEventListener("click", async () => {
     if (!state.editingCompanyId) return;
@@ -1010,11 +1346,19 @@ function bindEvents() {
     }
   });
 
-  // 동적 클릭 이벤트 위임 (근로자 열기, 기업 수정, 메모 삭제, 관리자 삭제)
+  // 동적 클릭 이벤트 위임 (근로자 열기, 기업 수정, 소속 직원 목록 보기, 메모 삭제, 관리자 삭제)
   document.body.addEventListener("click", async (e) => {
     const workerTarget = e.target.closest("[data-open-worker]");
     if (workerTarget) {
+      // 소속 직원 목록 모달에서 클릭한 경우 모달을 닫고 근로자 상세 드로어를 엽니다.
+      dom.companyWorkersModalBackdrop.classList.add("hidden");
       openWorkerDrawer(workerTarget.dataset.openWorker);
+      return;
+    }
+
+    const companyWorkersTarget = e.target.closest("[data-view-company-workers]");
+    if (companyWorkersTarget) {
+      openCompanyWorkersModal(companyWorkersTarget.dataset.viewCompanyWorkers);
       return;
     }
 

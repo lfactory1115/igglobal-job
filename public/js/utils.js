@@ -53,6 +53,14 @@ export const JOB_ROLES = [
   "단순생산"
 ];
 
+// 근로자 결혼 상태 선택 옵션 목록입니다.
+export const MARITAL_STATUSES = [
+  "미혼",
+  "기혼",
+  "이혼",
+  "기타"
+];
+
 // XSS 방지를 위해 HTML 특수문자를 안전하게 이스케이프합니다.
 export function escapeHtml(value) {
   if (value === null || value === undefined) return "";
@@ -204,7 +212,12 @@ export function exportWorkersToCsv(workers) {
     "국적",
     "생년월일",
     "성별",
+    "키(cm)",
+    "몸무게(kg)",
+    "결혼상태",
+    "가족사항",
     "연락처",
+    "E-Mail",
     "진행상태",
     "체류자격(비자)",
     "비자만료일",
@@ -216,6 +229,10 @@ export function exportWorkersToCsv(workers) {
     "담당직무",
     "입사일",
     "한국어수준",
+    "최종학력",
+    "학력사항",
+    "주요경력",
+    "보유자격증",
     "거주지주소"
   ];
 
@@ -224,13 +241,30 @@ export function exportWorkersToCsv(workers) {
     return `"${text.replace(/"/g, '""')}"`;
   };
 
+  // 구조화된 배열 항목(학력/경력/자격증)을 CSV 셀에 담기 좋은 요약 문자열로 변환합니다.
+  const formatEntryList = (list, keys, fallbackText = "") => {
+    if (Array.isArray(list) && list.length > 0) {
+      const formatted = list
+        .map((item) => keys.map((k) => item?.[k]).filter(Boolean).join(" / "))
+        .filter(Boolean)
+        .join("; ");
+      if (formatted) return formatted;
+    }
+    return fallbackText || "";
+  };
+
   const rows = workers.map((w) => [
     w.nameKo,
     w.nameEn,
     w.nationality,
     w.birthDate,
     w.gender,
+    w.height,
+    w.weight,
+    w.maritalStatus,
+    w.familyInfo,
     w.phone,
+    w.email,
     w.status,
     w.visaType,
     w.visaExpiry,
@@ -242,6 +276,10 @@ export function exportWorkersToCsv(workers) {
     w.jobRole,
     w.hireDate,
     w.koreanLevel,
+    w.education,
+    formatEntryList(w.educationHistory, ["period", "school", "major", "location"]),
+    formatEntryList(w.careerEntries, ["company", "period", "role", "statusReason"], w.careerHistory),
+    formatEntryList(w.certificationEntries, ["type", "issuer", "acquiredDate", "note"], w.certifications),
     w.address
   ].map(escapeCsvCell).join(","));
 
