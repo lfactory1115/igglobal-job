@@ -6,7 +6,7 @@ import {
   signInWithPopup,
   signOut,
   onAuthStateChanged
-} from "./firebase-config.js?v=261207_10";
+} from "./firebase-config.js?v=261208_3";
 import {
   VISA_TYPES,
   WORKER_STATUSES,
@@ -21,9 +21,12 @@ import {
   getStatusBadgeClass,
   compressImageFile,
   exportWorkersToCsv
-} from "./utils.js?v=261207_10";
+} from "./utils.js?v=261208_3";
 import {
+  normalizeEmail,
   checkIsAdminEmail,
+  recordAdminLogin,
+  syncExistingAccountsToAdmins,
   subscribeWorkers,
   saveWorker,
   deleteWorker,
@@ -38,8 +41,10 @@ import {
   subscribeAdmins,
   addAdminEmail,
   removeAdminEmail
-} from "./db.js?v=261207_10";
-import { printWorkerResume, printWorkerDocuments } from "./resume-print.js?v=261207_10";
+} from "./db.js?v=261208_3";
+import { printWorkerResume, printWorkerDocuments } from "./resume-print.js?v=261208_3";
+import { scanResumeDocx } from "./resume-scanner.js?v=261208_3";
+import { exportWorkerResumeDocx } from "./resume-docx.js?v=261208_3";
 
 // 애플리케이션 전역 상태를 한곳에서 관리합니다.
 const state = {
@@ -451,36 +456,109 @@ function renderCompaniesGrid() {
     .join("");
 }
 
+// Firestore 타임스탬프를 한국어 날짜·시간 문자열로 변환합니다.
+function formatTimestampKo(ts) {
+  if (!ts) return "";
+  try {
+    const date = typeof ts.toDate === "function" ? ts.toDate() : new Date(ts);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleString("ko-KR", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch {
+    return "";
+  }
+}
+
 // 관리자 권한 목록을 렌더링합니다.
 function renderAdminsList() {
   const listEl = document.getElementById("admins-list");
-  const isSuper = state.user?.email === SUPER_ADMIN_EMAIL;
+  const countEl = document.getElementById("admins-total-count");
   const addForm = document.getElementById("admin-add-form");
+  const readonlyNotice = document.getElementById("admin-readonly-notice");
+
+  const superEmail = normalizeEmail(SUPER_ADMIN_EMAIL);
+  const isSuper = normalizeEmail(state.user?.email) === superEmail;
+
   addForm.classList.toggle("hidden", !isSuper);
+  if (readonlyNotice) {
+    readonlyNotice.classList.toggle("hidden", isSuper);
+  }
+
+  // 최고 관리자 문서(최근 접속 기록 등)가 있으면 함께 병합합니다.
+  const superDoc = state.admins.find((a) => normalizeEmail(a.email) === superEmail);
+  const subAdmins = state.admins
+    .filter((a) => normalizeEmail(a.email) !== superEmail)
+    .sort((a, b) => {
+      const aTime = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+      const bTime = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+      if (bTime !== aTime) return bTime - aTime;
+      return normalizeEmail(a.email).localeCompare(normalizeEmail(b.email));
+    });
 
   const items = [
-    { email: SUPER_ADMIN_EMAIL, memo: "최고 관리자 (기본 계정)", isSuper: true },
-    ...state.admins.filter((a) => a.email !== SUPER_ADMIN_EMAIL).map((a) => ({ ...a, isSuper: false }))
+    {
+      email: superEmail,
+      memo: "최고 관리자 (기본 계정)",
+      displayName: superDoc?.displayName || "",
+      lastLoginAt: superDoc?.lastLoginAt || null,
+      createdAt: superDoc?.createdAt || null,
+      isSuper: true,
+      autoRegistered: false
+    },
+    ...subAdmins.map((a) => ({ ...a, email: normalizeEmail(a.email), isSuper: false }))
   ];
 
+  if (countEl) {
+    countEl.textContent = `총 ${items.length}명`;
+  }
+
   listEl.innerHTML = items
-    .map(
-      (item) => `
-      <div class="note-item" style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
-        <div>
-          <div style="font-weight: 600;">${escapeHtml(item.email)}</div>
-          <div class="worker-name-en">${escapeHtml(item.memo || "보조 관리자")}</div>
+    .map((item) => {
+      const createdStr = formatTimestampKo(item.createdAt);
+      const lastLoginStr = formatTimestampKo(item.lastLoginAt);
+      const metaParts = [];
+      if (item.displayName && !(item.memo || "").includes(item.displayName)) {
+        metaParts.push(`이름: ${item.displayName}`);
+      }
+      if (createdStr) {
+        metaParts.push(`등록: ${createdStr}`);
+      }
+      if (lastLoginStr) {
+        metaParts.push(`최근 접속: ${lastLoginStr}`);
+      }
+
+      const roleBadge = item.isSuper
+        ? `<span class="pill pill-success">최고 관리자</span>`
+        : item.autoRegistered
+          ? `<span class="pill pill-info">자동 등록</span>`
+          : `<span class="pill pill-neutral">보조 관리자</span>`;
+
+      const actionHtml = item.isSuper
+        ? roleBadge
+        : isSuper
+          ? `<div class="admin-item-actions">${roleBadge}<button type="button" class="btn btn-danger btn-sm" data-remove-admin="${escapeHtml(item.email)}">삭제</button></div>`
+          : roleBadge;
+
+      return `
+        <div class="note-item admin-item">
+          <div class="admin-item-info">
+            <div class="admin-item-email">${escapeHtml(item.email)}</div>
+            <div class="worker-name-en">${escapeHtml(item.memo || "보조 관리자")}</div>
+            ${
+              metaParts.length > 0
+                ? `<div class="admin-item-meta tabular">${escapeHtml(metaParts.join(" · "))}</div>`
+                : ""
+            }
+          </div>
+          ${actionHtml}
         </div>
-        ${
-          item.isSuper
-            ? `<span class="pill pill-success">최고 관리자</span>`
-            : isSuper
-              ? `<button type="button" class="btn btn-danger btn-sm" data-remove-admin="${escapeHtml(item.email)}">삭제</button>`
-              : `<span class="pill pill-neutral">관리자</span>`
-        }
-      </div>
-    `
-    )
+      `;
+    })
     .join("");
 }
 
@@ -769,7 +847,9 @@ async function openWorkerDrawer(workerId = null) {
   const titleEl = document.getElementById("drawer-worker-title");
   const badgeEl = document.getElementById("drawer-worker-badge");
   const deleteBtn = document.getElementById("btn-delete-worker");
+  const scanBtn = document.getElementById("btn-scan-resume");
   const printBtn = document.getElementById("btn-print-resume");
+  const exportWordBtn = document.getElementById("btn-export-word");
   const printDocsBtn = document.getElementById("btn-print-docs");
 
   if (worker) {
@@ -778,7 +858,9 @@ async function openWorkerDrawer(workerId = null) {
     badgeEl.className = `pill ${getStatusBadgeClass(worker.status)}`;
     badgeEl.classList.remove("hidden");
     deleteBtn.classList.remove("hidden");
+    scanBtn.classList.add("hidden");
     printBtn.classList.remove("hidden");
+    exportWordBtn.classList.remove("hidden");
     printDocsBtn.classList.remove("hidden");
 
     // 폼 필드 이름과 동일한 키를 일괄 바인딩합니다.
@@ -818,7 +900,9 @@ async function openWorkerDrawer(workerId = null) {
     titleEl.textContent = "신규 근로자 등록";
     badgeEl.classList.add("hidden");
     deleteBtn.classList.add("hidden");
+    scanBtn.classList.remove("hidden");
     printBtn.classList.add("hidden");
+    exportWordBtn.classList.add("hidden");
     printDocsBtn.classList.add("hidden");
     document.getElementById("w-status").value = "구직대기";
     renderDynamicRows("education", []);
@@ -847,6 +931,68 @@ async function openWorkerDrawer(workerId = null) {
       showToast("서류 이미지를 불러오지 못했습니다.", true);
     }
   }
+}
+
+// 스캔된 Word(.docx) 이력서 데이터를 신규 근로자 등록 폼의 각 탭 입력 필드에 자동 채웁니다.
+function applyScannedResumeData(result) {
+  let filledFieldCount = 0;
+  const fields = result.fields || {};
+
+  // 1·2·3번 탭의 일반 입력(input, select, textarea) 항목을 매칭하여 반영합니다.
+  Object.entries(fields).forEach(([key, value]) => {
+    if (!value) return;
+    const el = dom.workerForm.elements[key];
+    if (!el) return;
+
+    if (el.tagName === "SELECT") {
+      const hasOption = Array.from(el.options).some((opt) => opt.value === value);
+      if (hasOption) {
+        el.value = value;
+        filledFieldCount += 1;
+      }
+    } else {
+      el.value = value;
+      filledFieldCount += 1;
+    }
+  });
+
+  // 3번 탭의 동적 목록(학력·경력·자격증)을 반영합니다.
+  const eduCount = Array.isArray(result.educationHistory) ? result.educationHistory.length : 0;
+  if (eduCount > 0) {
+    renderDynamicRows("education", result.educationHistory);
+  }
+  const careerCount = Array.isArray(result.careerEntries) ? result.careerEntries.length : 0;
+  if (careerCount > 0) {
+    renderDynamicRows("career", result.careerEntries);
+  }
+  const certCount = Array.isArray(result.certificationEntries) ? result.certificationEntries.length : 0;
+  if (certCount > 0) {
+    renderDynamicRows("certification", result.certificationEntries);
+  }
+
+  // 5번 탭의 증명사진 미리보기를 반영합니다.
+  const hasPhoto = Boolean(result.photoUrl);
+  if (hasPhoto) {
+    state.editingWorkerDocs.photoUrl = result.photoUrl;
+    renderDocPreviews();
+  }
+
+  // 비자 만료일 등 D-Day 배지를 즉시 갱신합니다.
+  refreshFormExpiryBadges();
+
+  if (filledFieldCount === 0 && eduCount === 0 && careerCount === 0 && certCount === 0 && !hasPhoto) {
+    showToast("이력서 파일에서 인식된 내용이 없습니다. 표준 Word(.docx) 양식인지 확인해 주세요.", true);
+    return;
+  }
+
+  const summaryParts = [];
+  if (filledFieldCount > 0) summaryParts.push(`항목 ${filledFieldCount}개`);
+  if (eduCount > 0) summaryParts.push(`학력 ${eduCount}건`);
+  if (careerCount > 0) summaryParts.push(`경력 ${careerCount}건`);
+  if (certCount > 0) summaryParts.push(`자격증 ${certCount}건`);
+  if (hasPhoto) summaryParts.push("증명사진");
+
+  showToast(`이력서 스캔 완료: ${summaryParts.join(" · ")} 자동 입력됨. 내용 확인 후 '저장하기'를 눌러주세요.`);
 }
 
 // 근로자 드로어를 닫습니다.
@@ -1054,6 +1200,22 @@ function startAuthorizedSession(user) {
       renderAdminsList();
     }, handleFirestoreError)
   );
+
+  // 로그인 성공 계정의 최근 접속 시각과 프로필명을 비동기로 갱신합니다.
+  recordAdminLogin(user);
+
+  // 최고 관리자 로그인 시 초기 1회에 한해 기존 이용 계정을 허용 목록에 자동 등록합니다.
+  if (normalizeEmail(user.email) === normalizeEmail(SUPER_ADMIN_EMAIL)) {
+    syncExistingAccountsToAdmins(user.email)
+      .then((addedCount) => {
+        if (addedCount > 0) {
+          showToast(`기존 이용 계정 ${addedCount}건이 관리자 목록에 자동 등록되었습니다.`);
+        }
+      })
+      .catch((err) => {
+        console.error("기존 계정 자동 등록 중 오류:", err);
+      });
+  }
 }
 
 // 이벤트 리스너를 한곳에서 바인딩합니다.
@@ -1118,6 +1280,36 @@ function bindEvents() {
   document.getElementById("btn-cancel-drawer").addEventListener("click", closeWorkerDrawer);
   document.getElementById("btn-save-worker").addEventListener("click", handleSaveWorker);
 
+  // 신규 근로자 등록: Word(.docx) 이력서 파일 스캔 버튼 및 파일 선택 이벤트입니다.
+  const scanResumeBtn = document.getElementById("btn-scan-resume");
+  const resumeDocxInput = document.getElementById("resume-docx-input");
+  if (scanResumeBtn && resumeDocxInput) {
+    scanResumeBtn.addEventListener("click", () => {
+      resumeDocxInput.value = "";
+      resumeDocxInput.click();
+    });
+
+    resumeDocxInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+
+      const originalLabel = scanResumeBtn.textContent;
+      scanResumeBtn.disabled = true;
+      scanResumeBtn.textContent = "스캔 중...";
+
+      try {
+        const scanned = await scanResumeDocx(file);
+        applyScannedResumeData(scanned);
+      } catch (err) {
+        showToast(`이력서 스캔 실패: ${err.message}`, true);
+      } finally {
+        scanResumeBtn.disabled = false;
+        scanResumeBtn.textContent = originalLabel;
+        resumeDocxInput.value = "";
+      }
+    });
+  }
+
   document.getElementById("btn-delete-worker").addEventListener("click", async () => {
     if (!state.editingWorkerId) return;
     if (!window.confirm("이 근로자의 모든 정보와 서류 이미지를 삭제하시겠습니까?")) return;
@@ -1130,7 +1322,8 @@ function bindEvents() {
     }
   });
 
-  document.getElementById("btn-print-resume").addEventListener("click", () => {
+  // 현재 드로어 폼에 입력된 이력서 출력용 데이터를 일괄 수집합니다.
+  const collectResumeOutputPayload = () => {
     const payload = {};
     Array.from(dom.workerForm.elements).forEach((el) => {
       if (el.name) payload[el.name] = el.value.trim();
@@ -1138,13 +1331,36 @@ function bindEvents() {
     // 분리 입력된 성과 이름을 조합하여 이력서 출력용 전체 성명을 구성합니다.
     payload.nameKo = [payload.nameKoLast, payload.nameKoFirst].filter(Boolean).join(" ").trim();
     payload.nameEn = [payload.nameEnLast, payload.nameEnFirst].filter(Boolean).join(" ").trim();
-    // 현재 화면에 입력된 학력·경력·자격증 목록을 이력서 인쇄 데이터에 포함합니다.
+    // 현재 화면에 입력된 학력·경력·자격증 목록과 증명사진을 출력 데이터에 포함합니다.
     payload.educationHistory = collectDynamicEntries("education");
     payload.careerEntries = collectDynamicEntries("career");
     payload.certificationEntries = collectDynamicEntries("certification");
     payload.photoUrl = state.editingWorkerDocs.photoUrl || "";
-    printWorkerResume(payload);
+    return payload;
+  };
+
+  document.getElementById("btn-print-resume").addEventListener("click", () => {
+    printWorkerResume(collectResumeOutputPayload());
   });
+
+  // 현재 근로자 이력서를 정식 Microsoft Word(.docx) 파일로 생성해 다운로드합니다.
+  const exportWordBtnEl = document.getElementById("btn-export-word");
+  if (exportWordBtnEl) {
+    exportWordBtnEl.addEventListener("click", async () => {
+      const originalLabel = exportWordBtnEl.textContent;
+      exportWordBtnEl.disabled = true;
+      exportWordBtnEl.textContent = "생성 중...";
+      try {
+        const filename = await exportWorkerResumeDocx(collectResumeOutputPayload());
+        showToast(`Word 이력서(${filename})가 다운로드되었습니다.`);
+      } catch (err) {
+        showToast(`Word 출력 오류: ${err.message}`, true);
+      } finally {
+        exportWordBtnEl.disabled = false;
+        exportWordBtnEl.textContent = originalLabel;
+      }
+    });
+  }
 
   // 등록된 서류 사본 이미지만 선별하여 A4 인쇄/PDF 출력을 실행합니다.
   document.getElementById("btn-print-docs").addEventListener("click", () => {
@@ -1336,11 +1552,24 @@ function bindEvents() {
     e.preventDefault();
     const emailInput = document.getElementById("admin-email-input");
     const memoInput = document.getElementById("admin-memo-input");
+    const normalized = normalizeEmail(emailInput.value);
+
+    if (!normalized) return;
+    if (normalized === normalizeEmail(SUPER_ADMIN_EMAIL)) {
+      showToast("최고 관리자 계정은 이미 기본 등록되어 있습니다.", true);
+      return;
+    }
+    const alreadyExists = state.admins.some((a) => normalizeEmail(a.email) === normalized);
+    if (alreadyExists) {
+      showToast("이미 등록된 관리자 계정입니다.", true);
+      return;
+    }
+
     try {
-      await addAdminEmail(emailInput.value, memoInput.value, state.user?.email);
+      await addAdminEmail(normalized, memoInput.value, state.user?.email);
       emailInput.value = "";
       memoInput.value = "";
-      showToast("보조 관리자가 등록되었습니다.");
+      showToast("관리자 계정이 등록되었습니다. 이제 해당 계정으로 로그인할 수 있습니다.");
     } catch (err) {
       showToast(`관리자 등록 오류: ${err.message}`, true);
     }
@@ -1386,7 +1615,7 @@ function bindEvents() {
   });
 }
 
-// 앱 시작점: Google 로그인을 완료한 모든 사용자를 워크스페이스로 진입시킵니다.
+// 앱 시작점: 등록된 관리자 Google 계정만 워크스페이스 진입을 허용합니다.
 function bootstrap() {
   initSelectOptions();
   bindEvents();
@@ -1400,7 +1629,19 @@ function bootstrap() {
       return;
     }
 
-    await checkIsAdminEmail(user.email);
+    const isAllowed = await checkIsAdminEmail(user.email);
+    if (!isAllowed) {
+      // 등록되지 않은 계정은 즉시 로그아웃 처리하고 로그인 화면에 안내 메시지를 표시합니다.
+      clearSubscriptions();
+      state.user = null;
+      dom.appShell.classList.add("hidden");
+      dom.authScreen.classList.remove("hidden");
+      dom.authError.textContent = `등록되지 않은 관리자 계정(${user.email || "알 수 없음"})입니다. 최고 관리자(${SUPER_ADMIN_EMAIL})에게 계정 등록을 요청해 주세요.`;
+      dom.authError.classList.remove("hidden");
+      await signOut(auth);
+      return;
+    }
+
     dom.authError.classList.add("hidden");
     startAuthorizedSession(user);
   });

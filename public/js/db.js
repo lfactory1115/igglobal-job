@@ -12,11 +12,152 @@ import {
   orderBy,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
-import { db, SUPER_ADMIN_EMAIL } from "./firebase-config.js?v=261207_10";
+import { db, SUPER_ADMIN_EMAIL } from "./firebase-config.js?v=261208_3";
 
-// 선택 A 정책에 따라 Google 로그인을 완료한 모든 계정의 접근을 허용합니다.
+// 화이트리스트 전환 이전(개방형 테스트 기간)에 한 번이라도 Google 로그인 이력이 확인된 기존 계정 목록입니다.
+// 최고 관리자 최초 접속 시 1회만 admins 컬렉션으로 자동 이관되며, 이후 수동 삭제 시 재등록되지 않습니다.
+const LEGACY_AUTH_ACCOUNTS = [
+  { email: "igpartners02@gmail.com", displayName: "안보라" },
+  { email: "lanphuong2001tlb@gmail.com", displayName: "프" },
+  { email: "igpartners82@gmail.com", displayName: "Partners IG" },
+  { email: "htw120423@gmail.com", displayName: "황기수" }
+];
+
+// 이메일 문자열의 공백을 제거하고 소문자로 정규화합니다.
+export function normalizeEmail(email) {
+  return String(email || "").trim().toLowerCase();
+}
+
+// 화이트리스트 정책에 따라 최고 관리자 또는 admins 컬렉션에 등록된 계정인지 검증합니다.
 export async function checkIsAdminEmail(email) {
-  return Boolean(email);
+  const normalized = normalizeEmail(email);
+  if (!normalized) return false;
+  if (normalized === normalizeEmail(SUPER_ADMIN_EMAIL)) return true;
+
+  try {
+    const snap = await getDoc(doc(db, "admins", normalized));
+    return snap.exists();
+  } catch (err) {
+    console.error("관리자 권한 검증 실패:", err);
+    return false;
+  }
+}
+
+// 로그인에 성공한 관리자의 최근 접속 시각과 Google 프로필 이름을 기록합니다.
+export async function recordAdminLogin(user) {
+  const normalized = normalizeEmail(user?.email);
+  if (!normalized) return;
+
+  try {
+    const ref = doc(db, "admins", normalized);
+    if (normalized === normalizeEmail(SUPER_ADMIN_EMAIL)) {
+      await setDoc(
+        ref,
+        {
+          email: normalized,
+          memo: "최고 관리자 (기본 계정)",
+          displayName: user.displayName || "",
+          isSuper: true,
+          lastLoginAt: serverTimestamp()
+        },
+        { merge: true }
+      );
+      return;
+    }
+
+    await setDoc(
+      ref,
+      {
+        displayName: user.displayName || "",
+        lastLoginAt: serverTimestamp()
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn("최근 접속 기록 갱신 생략:", err);
+  }
+}
+
+// 화이트리스트 전환 시 기존 로그인 계정 및 DB 활동 계정을 초기 1회에 한해 admins 컬렉션에 자동 등록합니다.
+export async function syncExistingAccountsToAdmins(actorEmail) {
+  const actor = normalizeEmail(actorEmail);
+  const superEmail = normalizeEmail(SUPER_ADMIN_EMAIL);
+  if (actor !== superEmail) return 0;
+
+  const migrationRef = doc(db, "system", "adminMigration");
+  const migrationSnap = await getDoc(migrationRef);
+  if (migrationSnap.exists() && migrationSnap.data()?.completed === true) {
+    return 0;
+  }
+
+  // 기존 등록 계정, 과거 로그인 계정, DB 생성/수정 이력 계정을 취합합니다.
+  const [adminsSnap, workersSnap, companiesSnap] = await Promise.all([
+    getDocs(collection(db, "admins")),
+    getDocs(collection(db, "workers")),
+    getDocs(collection(db, "companies"))
+  ]);
+
+  const existingAdmins = new Set(adminsSnap.docs.map((d) => normalizeEmail(d.id)));
+  const candidates = new Map();
+
+  // 1) 과거 Firebase Auth 로그인 이력이 있는 계정을 우선 후보에 추가합니다.
+  LEGACY_AUTH_ACCOUNTS.forEach((acc) => {
+    const normalized = normalizeEmail(acc.email);
+    if (normalized && normalized !== superEmail) {
+      candidates.set(normalized, acc.displayName || "");
+    }
+  });
+
+  // 2) 기존 근로자 및 기업 문서의 작성자/수정자 이메일도 누락 없이 후보에 추가합니다.
+  const collectEmail = (raw) => {
+    const normalized = normalizeEmail(raw);
+    if (normalized && normalized.includes("@") && normalized !== superEmail && !candidates.has(normalized)) {
+      candidates.set(normalized, "");
+    }
+  };
+  workersSnap.docs.forEach((d) => {
+    const data = d.data();
+    collectEmail(data.createdBy);
+    collectEmail(data.updatedBy);
+  });
+  companiesSnap.docs.forEach((d) => {
+    const data = d.data();
+    collectEmail(data.createdBy);
+    collectEmail(data.updatedBy);
+  });
+
+  // 아직 admins 컬렉션에 없는 후보 계정만 일괄 등록합니다.
+  let addedCount = 0;
+  const tasks = [];
+  candidates.forEach((displayName, email) => {
+    if (existingAdmins.has(email)) return;
+    addedCount += 1;
+    const memoText = displayName
+      ? `${displayName} (기존 이용 계정 자동 등록)`
+      : "기존 이용 계정 (자동 등록)";
+    tasks.push(
+      setDoc(doc(db, "admins", email), {
+        email,
+        displayName: displayName || "",
+        memo: memoText,
+        autoRegistered: true,
+        addedBy: actor,
+        createdAt: serverTimestamp()
+      })
+    );
+  });
+
+  await Promise.all(tasks);
+
+  // 초기 자동 등록 완료 플래그를 저장하여 추후 삭제된 계정이 다시 등록되지 않도록 방지합니다.
+  await setDoc(migrationRef, {
+    completed: true,
+    migratedCount: addedCount,
+    completedBy: actor,
+    completedAt: serverTimestamp()
+  });
+
+  return addedCount;
 }
 
 // 근로자 목록을 실시간 구독합니다. (수정일 내림차순)
@@ -157,16 +298,17 @@ export function subscribeAdmins(onData, onError) {
 
 // 최고 관리자가 새 보조 관리자 이메일을 허용 목록에 등록합니다.
 export async function addAdminEmail(email, memo, actorEmail) {
-  const normalized = String(email).trim().toLowerCase();
+  const normalized = normalizeEmail(email);
   await setDoc(doc(db, "admins", normalized), {
     email: normalized,
-    memo: memo || "",
-    addedBy: actorEmail || "",
+    memo: String(memo || "").trim(),
+    autoRegistered: false,
+    addedBy: normalizeEmail(actorEmail),
     createdAt: serverTimestamp()
   });
 }
 
 // 보조 관리자 이메일을 허용 목록에서 제거합니다.
 export async function removeAdminEmail(email) {
-  return deleteDoc(doc(db, "admins", email));
+  return deleteDoc(doc(db, "admins", normalizeEmail(email)));
 }
