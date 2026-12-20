@@ -4,7 +4,7 @@ import {
   KOREAN_LEVELS,
   MARITAL_STATUSES,
   compressImageFile
-} from "./utils.js?v=261208_3";
+} from "./utils.js?v=261220_1";
 
 // WordprocessingML XML 네임스페이스 상수입니다.
 const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";

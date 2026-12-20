@@ -1,5 +1,6 @@
 // 근로자 상세 정보를 정식 Microsoft Word(.docx) 이력서 파일로 생성·다운로드하는 모듈입니다.
 // 외부 서버 없이 브라우저 내 JSZip으로 OpenXML(.docx)을 직접 조립하여 Spark 무료 요금제를 유지합니다.
+import { isFieldSelected } from "./resume-options.js?v=261220_1";
 
 // XML 텍스트 노드 및 속성값에 들어가면 안 되는 특수문자·제어문자를 안전하게 이스케이프합니다.
 function escapeXml(value) {
@@ -193,13 +194,84 @@ function buildHeaderCellXml(label, width, align = "left") {
   );
 }
 
-// 일반 값 셀 XML을 생성합니다.
+// 일반 값 셀 XML을 생성합니다. allowBlank가 true이면 빈 문자열을 "-"로 치환하지 않고 완전 공백으로 유지합니다.
 function buildValueCellXml(text, width, options = {}) {
-  const { gridSpan = 1, align = "left", color = "0F172A" } = options;
+  const { gridSpan = 1, align = "left", color = "0F172A", allowBlank = false } = options;
+  const displayText = allowBlank ? String(text ?? "") : text || "-";
   return buildCellXml(
-    buildParagraphXml(text || "-", { sizeHalfPt: 18, color, align }),
+    buildParagraphXml(displayText, { sizeHalfPt: 18, color, align }),
     { width, gridSpan }
   );
+}
+
+// 선택 해제된 단일 항목에 대해 완전 공백 셀 XML을 반환하고, 선택된 경우 기존 값을 출력합니다.
+function buildSelectedValueCellXml(selectedFields, key, rawValue, width, options = {}) {
+  if (!isFieldSelected(selectedFields, key)) {
+    return buildValueCellXml("", width, { ...options, allowBlank: true });
+  }
+  return buildValueCellXml(rawValue, width, options);
+}
+
+// 선택 해제된 4열 표 섹션에 출력할 빈 공백 1행 XML을 생성합니다.
+function buildBlankFourColRowXml(cols) {
+  return `<w:tr>
+    ${buildValueCellXml("", cols[0], { allowBlank: true })}
+    ${buildValueCellXml("", cols[1], { allowBlank: true })}
+    ${buildValueCellXml("", cols[2], { allowBlank: true })}
+    ${buildValueCellXml("", cols[3], { allowBlank: true })}
+  </w:tr>`;
+}
+
+// 복합 셀(키/몸무게)의 선택 상태에 따라 텍스트와 공백 허용 여부를 계산합니다.
+function resolveBodySizeForDocx(worker, selectedFields) {
+  const showHeight = isFieldSelected(selectedFields, "height");
+  const showWeight = isFieldSelected(selectedFields, "weight");
+  if (!showHeight && !showWeight) {
+    return { text: "", allowBlank: true };
+  }
+  if (showHeight && showWeight) {
+    const text =
+      worker.height || worker.weight
+        ? `${worker.height ? `${worker.height}cm` : "-"} / ${worker.weight ? `${worker.weight}kg` : "-"}`
+        : "-";
+    return { text, allowBlank: false };
+  }
+  if (showHeight) {
+    return { text: worker.height ? `${worker.height}cm` : "-", allowBlank: false };
+  }
+  return { text: worker.weight ? `${worker.weight}kg` : "-", allowBlank: false };
+}
+
+// 복합 셀(생년월일/성별)의 선택 상태에 따라 텍스트와 공백 허용 여부를 계산합니다.
+function resolveBirthGenderForDocx(worker, selectedFields) {
+  const showBirth = isFieldSelected(selectedFields, "birthDate");
+  const showGender = isFieldSelected(selectedFields, "gender");
+  if (!showBirth && !showGender) {
+    return { text: "", allowBlank: true };
+  }
+  if (showBirth && showGender) {
+    return { text: `${worker.birthDate || "-"} (${worker.gender || "-"})`, allowBlank: false };
+  }
+  if (showBirth) {
+    return { text: worker.birthDate || "-", allowBlank: false };
+  }
+  return { text: worker.gender || "-", allowBlank: false };
+}
+
+// 복합 셀(체류자격/만료일)의 선택 상태에 따라 텍스트와 공백 허용 여부를 계산합니다.
+function resolveVisaForDocx(worker, selectedFields) {
+  const showVisaType = isFieldSelected(selectedFields, "visaType");
+  const showVisaExpiry = isFieldSelected(selectedFields, "visaExpiry");
+  if (!showVisaType && !showVisaExpiry) {
+    return { text: "", allowBlank: true };
+  }
+  if (showVisaType && showVisaExpiry) {
+    return { text: `${worker.visaType || "-"} (만료: ${worker.visaExpiry || "-"})`, allowBlank: false };
+  }
+  if (showVisaType) {
+    return { text: worker.visaType || "-", allowBlank: false };
+  }
+  return { text: `만료: ${worker.visaExpiry || "-"}`, allowBlank: false };
 }
 
 // 표(<w:tbl>) 외곽선 및 그리드 구조를 감싸는 XML을 생성합니다.
@@ -224,67 +296,66 @@ function buildTableXml(colWidths, rowsXml) {
   </w:tbl>`;
 }
 
-// 전체 word/document.xml 본문을 조립합니다.
-function buildDocumentXml(worker, hasPhoto) {
-  const bodySizeText =
-    worker.height || worker.weight
-      ? `${worker.height ? `${worker.height}cm` : "-"} / ${worker.weight ? `${worker.weight}kg` : "-"}`
-      : "-";
-
-  const birthGenderText = `${worker.birthDate || "-"} (${worker.gender || "-"})`;
-  const visaText = `${worker.visaType || "-"} (만료: ${worker.visaExpiry || "-"})`;
+// 전체 word/document.xml 본문을 선택 항목 상태에 맞춰 조립합니다.
+export function buildDocumentXml(worker, hasPhoto, selectedFields = null) {
+  const bodySize = resolveBodySizeForDocx(worker, selectedFields);
+  const birthGender = resolveBirthGenderForDocx(worker, selectedFields);
+  const visaInfo = resolveVisaForDocx(worker, selectedFields);
+  const showPhoto = isFieldSelected(selectedFields, "photo");
 
   // 1) 기본 신상 정보 표 (좌측 7행 병합 증명사진 + 우측 4열 정보)
   const basicCols = [1850, 1550, 2628, 1550, 2628];
-  const photoCellContent = hasPhoto
-    ? buildPhotoDrawingParagraphXml("rIdPhoto")
-    : buildParagraphXml("사진 없음", { sizeHalfPt: 17, color: "64748B", align: "center" });
+  const photoCellContent = !showPhoto
+    ? buildParagraphXml("")
+    : hasPhoto
+      ? buildPhotoDrawingParagraphXml("rIdPhoto")
+      : buildParagraphXml("사진 없음", { sizeHalfPt: 17, color: "64748B", align: "center" });
 
   const basicRows = [
     `<w:tr>
       ${buildCellXml(photoCellContent, { width: 1850, vMerge: "restart", fill: "F8FAFC", padLeft: 40, padRight: 40 })}
       ${buildHeaderCellXml("성명 (한글)", 1550)}
-      ${buildValueCellXml(worker.nameKo, 2628)}
+      ${buildSelectedValueCellXml(selectedFields, "nameKo", worker.nameKo, 2628)}
       ${buildHeaderCellXml("성명 (영문)", 1550)}
-      ${buildValueCellXml(worker.nameEn, 2628)}
+      ${buildSelectedValueCellXml(selectedFields, "nameEn", worker.nameEn, 2628)}
     </w:tr>`,
     `<w:tr>
       ${buildCellXml(buildParagraphXml(""), { width: 1850, vMerge: "continue", fill: "F8FAFC" })}
       ${buildHeaderCellXml("국적", 1550)}
-      ${buildValueCellXml(worker.nationality, 2628)}
+      ${buildSelectedValueCellXml(selectedFields, "nationality", worker.nationality, 2628)}
       ${buildHeaderCellXml("생년월일/성별", 1550)}
-      ${buildValueCellXml(birthGenderText, 2628)}
+      ${buildValueCellXml(birthGender.text, 2628, { allowBlank: birthGender.allowBlank })}
     </w:tr>`,
     `<w:tr>
       ${buildCellXml(buildParagraphXml(""), { width: 1850, vMerge: "continue", fill: "F8FAFC" })}
       ${buildHeaderCellXml("키 / 몸무게", 1550)}
-      ${buildValueCellXml(bodySizeText, 2628)}
+      ${buildValueCellXml(bodySize.text, 2628, { allowBlank: bodySize.allowBlank })}
       ${buildHeaderCellXml("결혼 상태", 1550)}
-      ${buildValueCellXml(worker.maritalStatus, 2628)}
+      ${buildSelectedValueCellXml(selectedFields, "maritalStatus", worker.maritalStatus, 2628)}
     </w:tr>`,
     `<w:tr>
       ${buildCellXml(buildParagraphXml(""), { width: 1850, vMerge: "continue", fill: "F8FAFC" })}
       ${buildHeaderCellXml("가족 사항", 1550)}
-      ${buildValueCellXml(worker.familyInfo, 6806, { gridSpan: 3 })}
+      ${buildSelectedValueCellXml(selectedFields, "familyInfo", worker.familyInfo, 6806, { gridSpan: 3 })}
     </w:tr>`,
     `<w:tr>
       ${buildCellXml(buildParagraphXml(""), { width: 1850, vMerge: "continue", fill: "F8FAFC" })}
       ${buildHeaderCellXml("체류자격(비자)", 1550)}
-      ${buildValueCellXml(visaText, 2628)}
+      ${buildValueCellXml(visaInfo.text, 2628, { allowBlank: visaInfo.allowBlank })}
       ${buildHeaderCellXml("한국어 수준", 1550)}
-      ${buildValueCellXml(worker.koreanLevel, 2628)}
+      ${buildSelectedValueCellXml(selectedFields, "koreanLevel", worker.koreanLevel, 2628)}
     </w:tr>`,
     `<w:tr>
       ${buildCellXml(buildParagraphXml(""), { width: 1850, vMerge: "continue", fill: "F8FAFC" })}
       ${buildHeaderCellXml("연락처", 1550)}
-      ${buildValueCellXml(worker.phone, 2628)}
+      ${buildSelectedValueCellXml(selectedFields, "phone", worker.phone, 2628)}
       ${buildHeaderCellXml("E-Mail", 1550)}
-      ${buildValueCellXml(worker.email, 2628)}
+      ${buildSelectedValueCellXml(selectedFields, "email", worker.email, 2628)}
     </w:tr>`,
     `<w:tr>
       ${buildCellXml(buildParagraphXml(""), { width: 1850, vMerge: "continue", fill: "F8FAFC" })}
       ${buildHeaderCellXml("현 거주지", 1550)}
-      ${buildValueCellXml(worker.address, 6806, { gridSpan: 3 })}
+      ${buildSelectedValueCellXml(selectedFields, "address", worker.address, 6806, { gridSpan: 3 })}
     </w:tr>`
   ];
 
@@ -293,14 +364,9 @@ function buildDocumentXml(worker, hasPhoto) {
   const eduList = Array.isArray(worker.educationHistory)
     ? worker.educationHistory.filter((i) => i && (i.period || i.school || i.major || i.location))
     : [];
-  const eduRows = [
-    `<w:tr>
-      ${buildHeaderCellXml("재학기간", eduCols[0])}
-      ${buildHeaderCellXml("학교명", eduCols[1])}
-      ${buildHeaderCellXml("전공", eduCols[2])}
-      ${buildHeaderCellXml("소재지", eduCols[3])}
-    </w:tr>`,
-    ...(eduList.length > 0
+  const eduBodyRows = !isFieldSelected(selectedFields, "educationHistory")
+    ? [buildBlankFourColRowXml(eduCols)]
+    : eduList.length > 0
       ? eduList.map(
           (i) => `<w:tr>
             ${buildValueCellXml(i.period, eduCols[0])}
@@ -315,7 +381,15 @@ function buildDocumentXml(worker, hasPhoto) {
             align: "center",
             color: "64748B"
           })}</w:tr>`
-        ])
+        ];
+  const eduRows = [
+    `<w:tr>
+      ${buildHeaderCellXml("재학기간", eduCols[0])}
+      ${buildHeaderCellXml("학교명", eduCols[1])}
+      ${buildHeaderCellXml("전공", eduCols[2])}
+      ${buildHeaderCellXml("소재지", eduCols[3])}
+    </w:tr>`,
+    ...eduBodyRows
   ];
 
   // 3) 최종 학력 및 희망 근무 조건 표
@@ -323,15 +397,15 @@ function buildDocumentXml(worker, hasPhoto) {
   const desireRows = [
     `<w:tr>
       ${buildHeaderCellXml("최종 학력", desireCols[0])}
-      ${buildValueCellXml(worker.education, desireCols[1])}
+      ${buildSelectedValueCellXml(selectedFields, "education", worker.education, desireCols[1])}
       ${buildHeaderCellXml("희망 직종", desireCols[2])}
-      ${buildValueCellXml(worker.desiredJob, desireCols[3])}
+      ${buildSelectedValueCellXml(selectedFields, "desiredJob", worker.desiredJob, desireCols[3])}
     </w:tr>`,
     `<w:tr>
       ${buildHeaderCellXml("희망 지역", desireCols[0])}
-      ${buildValueCellXml(worker.desiredRegion, desireCols[1])}
+      ${buildSelectedValueCellXml(selectedFields, "desiredRegion", worker.desiredRegion, desireCols[1])}
       ${buildHeaderCellXml("희망 급여", desireCols[2])}
-      ${buildValueCellXml(worker.desiredSalary, desireCols[3])}
+      ${buildSelectedValueCellXml(selectedFields, "desiredSalary", worker.desiredSalary, desireCols[3])}
     </w:tr>`
   ];
 
@@ -340,14 +414,9 @@ function buildDocumentXml(worker, hasPhoto) {
   const careerList = Array.isArray(worker.careerEntries)
     ? worker.careerEntries.filter((i) => i && (i.company || i.period || i.role || i.statusReason))
     : [];
-  const careerRows = [
-    `<w:tr>
-      ${buildHeaderCellXml("근무회사", careerCols[0])}
-      ${buildHeaderCellXml("근무기간", careerCols[1])}
-      ${buildHeaderCellXml("부서/직책", careerCols[2])}
-      ${buildHeaderCellXml("근무상태(퇴사이유)", careerCols[3])}
-    </w:tr>`,
-    ...(careerList.length > 0
+  const careerBodyRows = !isFieldSelected(selectedFields, "careerEntries")
+    ? [buildBlankFourColRowXml(careerCols)]
+    : careerList.length > 0
       ? careerList.map(
           (i) => `<w:tr>
             ${buildValueCellXml(i.company, careerCols[0])}
@@ -356,13 +425,23 @@ function buildDocumentXml(worker, hasPhoto) {
             ${buildValueCellXml(i.statusReason, careerCols[3])}
           </w:tr>`
         )
-      : [
-          `<w:tr>${buildValueCellXml("기재된 경력 사항이 없습니다.", 10206, {
-            gridSpan: 4,
-            align: "center",
-            color: "64748B"
-          })}</w:tr>`
-        ])
+      : worker.careerHistory
+        ? [`<w:tr>${buildValueCellXml(worker.careerHistory, 10206, { gridSpan: 4 })}</w:tr>`]
+        : [
+            `<w:tr>${buildValueCellXml("기재된 경력 사항이 없습니다.", 10206, {
+              gridSpan: 4,
+              align: "center",
+              color: "64748B"
+            })}</w:tr>`
+          ];
+  const careerRows = [
+    `<w:tr>
+      ${buildHeaderCellXml("근무회사", careerCols[0])}
+      ${buildHeaderCellXml("근무기간", careerCols[1])}
+      ${buildHeaderCellXml("부서/직책", careerCols[2])}
+      ${buildHeaderCellXml("근무상태(퇴사이유)", careerCols[3])}
+    </w:tr>`,
+    ...careerBodyRows
   ];
 
   // 5) 보유 자격증 및 면허 표
@@ -370,14 +449,9 @@ function buildDocumentXml(worker, hasPhoto) {
   const certList = Array.isArray(worker.certificationEntries)
     ? worker.certificationEntries.filter((i) => i && (i.type || i.issuer || i.acquiredDate || i.note))
     : [];
-  const certRows = [
-    `<w:tr>
-      ${buildHeaderCellXml("자격 종류", certCols[0])}
-      ${buildHeaderCellXml("발급 기관", certCols[1])}
-      ${buildHeaderCellXml("취득 일자", certCols[2])}
-      ${buildHeaderCellXml("기타 사항", certCols[3])}
-    </w:tr>`,
-    ...(certList.length > 0
+  const certBodyRows = !isFieldSelected(selectedFields, "certificationEntries")
+    ? [buildBlankFourColRowXml(certCols)]
+    : certList.length > 0
       ? certList.map(
           (i) => `<w:tr>
             ${buildValueCellXml(i.type, certCols[0])}
@@ -386,20 +460,31 @@ function buildDocumentXml(worker, hasPhoto) {
             ${buildValueCellXml(i.note, certCols[3])}
           </w:tr>`
         )
-      : [
-          `<w:tr>${buildValueCellXml("기재된 자격증 및 면허가 없습니다.", 10206, {
-            gridSpan: 4,
-            align: "center",
-            color: "64748B"
-          })}</w:tr>`
-        ])
+      : worker.certifications
+        ? [`<w:tr>${buildValueCellXml(worker.certifications, 10206, { gridSpan: 4 })}</w:tr>`]
+        : [
+            `<w:tr>${buildValueCellXml("기재된 자격증 및 면허가 없습니다.", 10206, {
+              gridSpan: 4,
+              align: "center",
+              color: "64748B"
+            })}</w:tr>`
+          ];
+  const certRows = [
+    `<w:tr>
+      ${buildHeaderCellXml("자격 종류", certCols[0])}
+      ${buildHeaderCellXml("발급 기관", certCols[1])}
+      ${buildHeaderCellXml("취득 일자", certCols[2])}
+      ${buildHeaderCellXml("기타 사항", certCols[3])}
+    </w:tr>`,
+    ...certBodyRows
   ];
 
   // 6) 특기 및 소개 표
+  const introText = !isFieldSelected(selectedFields, "selfIntro") ? "" : worker.selfIntro || "-";
   const introRows = [
     `<w:tr>
       ${buildCellXml(
-        buildParagraphXml(worker.selfIntro || "-", { sizeHalfPt: 18, color: "0F172A", line: 300 }),
+        buildParagraphXml(introText, { sizeHalfPt: 18, color: "0F172A", line: 300 }),
         { width: 10206, padTop: 100, padBottom: 100 }
       )}
     </w:tr>`
@@ -437,14 +522,16 @@ function buildDocumentXml(worker, hasPhoto) {
 </w:document>`;
 }
 
-// 근로자 데이터를 정식 Word(.docx) 파일로 생성해 브라우저에서 즉시 다운로드합니다.
-export async function exportWorkerResumeDocx(worker) {
+// 근로자 데이터를 선택 항목 설정에 맞춰 정식 Word(.docx) 파일로 생성해 브라우저에서 즉시 다운로드합니다.
+export async function exportWorkerResumeDocx(worker, selectedFields = null) {
   if (typeof window.JSZip !== "function") {
     throw new Error("Word 생성 라이브러리(JSZip)를 불러오지 못했습니다. 페이지를 새로고침해 주세요.");
   }
 
   const zip = new window.JSZip();
-  const parsedPhoto = parseImageDataUrl(worker.photoUrl);
+  // 증명사진 항목이 선택 해제된 경우 불필요한 이미지 바이너리를 Word 패키지에 포함하지 않습니다.
+  const showPhoto = isFieldSelected(selectedFields, "photo");
+  const parsedPhoto = showPhoto ? parseImageDataUrl(worker.photoUrl) : null;
   const hasPhoto = Boolean(parsedPhoto);
 
   // 1) [Content_Types].xml
@@ -495,7 +582,7 @@ export async function exportWorkerResumeDocx(worker) {
   zip.file("_rels/.rels", rootRelsXml);
   zip.file("word/_rels/document.xml.rels", docRelsXml);
   zip.file("word/styles.xml", stylesXml);
-  zip.file("word/document.xml", buildDocumentXml(worker, hasPhoto));
+  zip.file("word/document.xml", buildDocumentXml(worker, hasPhoto, selectedFields));
 
   if (hasPhoto) {
     zip.file(`word/media/photo.${parsedPhoto.ext}`, parsedPhoto.bytes);

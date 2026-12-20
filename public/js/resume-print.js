@@ -1,17 +1,83 @@
 // 한국 채용 기업 전달용 A4 이력서 미리보기 및 PDF 인쇄 출력을 담당하는 모듈입니다.
-import { escapeHtml } from "./utils.js?v=261208_3";
+import { escapeHtml } from "./utils.js?v=261220_1";
+import { isFieldSelected } from "./resume-options.js?v=261220_1";
 
-// 근로자 상세 정보를 바탕으로 깔끔한 A4 이력서 HTML을 생성합니다.
-export function buildResumeHtml(worker) {
-  const photoHtml = worker.photoUrl
-    ? `<img src="${escapeHtml(worker.photoUrl)}" alt="증명사진" />`
-    : `<span>사진 없음</span>`;
+// 단일 항목이 선택된 경우 이스케이프된 값(미입력 시 "-")을, 선택 해제된 경우 완전 공백(&nbsp;)을 반환합니다.
+function formatCellHtml(selectedFields, key, rawValue) {
+  if (!isFieldSelected(selectedFields, key)) return "&nbsp;";
+  return escapeHtml(rawValue) || "-";
+}
 
-  // 키와 몸무게 입력값이 있을 경우 단위(cm, kg)를 붙여 보기 좋게 조합합니다.
-  const bodySizeText =
-    worker.height || worker.weight
+// 복합 셀(키/몸무게)의 선택 상태에 따라 불필요한 구분 기호 없이 텍스트 또는 공백을 조합합니다.
+function formatBodySizeHtml(worker, selectedFields) {
+  const showHeight = isFieldSelected(selectedFields, "height");
+  const showWeight = isFieldSelected(selectedFields, "weight");
+  if (!showHeight && !showWeight) return "&nbsp;";
+
+  if (showHeight && showWeight) {
+    return worker.height || worker.weight
       ? `${worker.height ? `${escapeHtml(worker.height)}cm` : "-"} / ${worker.weight ? `${escapeHtml(worker.weight)}kg` : "-"}`
       : "-";
+  }
+  if (showHeight) {
+    return worker.height ? `${escapeHtml(worker.height)}cm` : "-";
+  }
+  return worker.weight ? `${escapeHtml(worker.weight)}kg` : "-";
+}
+
+// 복합 셀(생년월일/성별)의 선택 상태에 따라 괄호 잔여 문자 없이 텍스트 또는 공백을 조합합니다.
+function formatBirthGenderHtml(worker, selectedFields) {
+  const showBirth = isFieldSelected(selectedFields, "birthDate");
+  const showGender = isFieldSelected(selectedFields, "gender");
+  if (!showBirth && !showGender) return "&nbsp;";
+
+  if (showBirth && showGender) {
+    return `${escapeHtml(worker.birthDate) || "-"} (${escapeHtml(worker.gender) || "-"})`;
+  }
+  if (showBirth) {
+    return escapeHtml(worker.birthDate) || "-";
+  }
+  return escapeHtml(worker.gender) || "-";
+}
+
+// 복합 셀(체류자격/만료일)의 선택 상태에 따라 불필요한 만료 문구 없이 텍스트 또는 공백을 조합합니다.
+function formatVisaHtml(worker, selectedFields) {
+  const showVisaType = isFieldSelected(selectedFields, "visaType");
+  const showVisaExpiry = isFieldSelected(selectedFields, "visaExpiry");
+  if (!showVisaType && !showVisaExpiry) return "&nbsp;";
+
+  if (showVisaType && showVisaExpiry) {
+    return `${escapeHtml(worker.visaType) || "-"} (만료: ${escapeHtml(worker.visaExpiry) || "-"})`;
+  }
+  if (showVisaType) {
+    return escapeHtml(worker.visaType) || "-";
+  }
+  return `만료: ${escapeHtml(worker.visaExpiry) || "-"}`;
+}
+
+// 선택 해제된 4열 표 섹션에 출력할 빈 공백 1행 HTML을 생성합니다.
+const BLANK_FOUR_COL_ROW_HTML = `
+  <tr>
+    <td>&nbsp;</td>
+    <td>&nbsp;</td>
+    <td>&nbsp;</td>
+    <td>&nbsp;</td>
+  </tr>
+`;
+
+// 근로자 상세 정보와 출력 항목 선택 상태를 바탕으로 A4 이력서 HTML을 생성합니다.
+export function buildResumeHtml(worker, selectedFields = null) {
+  // 증명사진 미선택 시 '사진 없음' 문구 없이 빈 사진 테두리 칸만 유지합니다.
+  const showPhoto = isFieldSelected(selectedFields, "photo");
+  const photoHtml = !showPhoto
+    ? ""
+    : worker.photoUrl
+      ? `<img src="${escapeHtml(worker.photoUrl)}" alt="증명사진" />`
+      : `<span>사진 없음</span>`;
+
+  const bodySizeText = formatBodySizeHtml(worker, selectedFields);
+  const birthGenderText = formatBirthGenderHtml(worker, selectedFields);
+  const visaText = formatVisaHtml(worker, selectedFields);
 
   const careerHtml = worker.careerHistory
     ? escapeHtml(worker.careerHistory).replace(/\n/g, "<br>")
@@ -21,16 +87,19 @@ export function buildResumeHtml(worker) {
     ? escapeHtml(worker.certifications).replace(/\n/g, "<br>")
     : "-";
 
-  const introHtml = worker.selfIntro
-    ? escapeHtml(worker.selfIntro).replace(/\n/g, "<br>")
-    : "-";
+  const introHtml = !isFieldSelected(selectedFields, "selfIntro")
+    ? "&nbsp;"
+    : worker.selfIntro
+      ? escapeHtml(worker.selfIntro).replace(/\n/g, "<br>")
+      : "-";
 
   // 학력 사항 배열(재학기간, 학교명, 전공, 소재지)을 A4 이력서 표 행으로 변환합니다.
   const eduList = Array.isArray(worker.educationHistory)
     ? worker.educationHistory.filter((item) => item && (item.period || item.school || item.major || item.location))
     : [];
-  const eduRowsHtml =
-    eduList.length > 0
+  const eduRowsHtml = !isFieldSelected(selectedFields, "educationHistory")
+    ? BLANK_FOUR_COL_ROW_HTML
+    : eduList.length > 0
       ? eduList
           .map(
             (item) => `
@@ -53,8 +122,9 @@ export function buildResumeHtml(worker) {
   const careerList = Array.isArray(worker.careerEntries)
     ? worker.careerEntries.filter((item) => item && (item.company || item.period || item.role || item.statusReason))
     : [];
-  const careerRowsHtml =
-    careerList.length > 0
+  const careerRowsHtml = !isFieldSelected(selectedFields, "careerEntries")
+    ? BLANK_FOUR_COL_ROW_HTML
+    : careerList.length > 0
       ? careerList
           .map(
             (item) => `
@@ -75,8 +145,9 @@ export function buildResumeHtml(worker) {
   const certList = Array.isArray(worker.certificationEntries)
     ? worker.certificationEntries.filter((item) => item && (item.type || item.issuer || item.acquiredDate || item.note))
     : [];
-  const certRowsHtml =
-    certList.length > 0
+  const certRowsHtml = !isFieldSelected(selectedFields, "certificationEntries")
+    ? BLANK_FOUR_COL_ROW_HTML
+    : certList.length > 0
       ? certList
           .map(
             (item) => `
@@ -110,41 +181,41 @@ export function buildResumeHtml(worker) {
           <tbody>
             <tr>
               <th>성명 (한글)</th>
-              <td>${escapeHtml(worker.nameKo) || "-"}</td>
+              <td>${formatCellHtml(selectedFields, "nameKo", worker.nameKo)}</td>
               <th>성명 (영문)</th>
-              <td>${escapeHtml(worker.nameEn) || "-"}</td>
+              <td>${formatCellHtml(selectedFields, "nameEn", worker.nameEn)}</td>
             </tr>
             <tr>
               <th>국적</th>
-              <td>${escapeHtml(worker.nationality) || "-"}</td>
+              <td>${formatCellHtml(selectedFields, "nationality", worker.nationality)}</td>
               <th>생년월일/성별</th>
-              <td>${escapeHtml(worker.birthDate) || "-"} (${escapeHtml(worker.gender) || "-"})</td>
+              <td>${birthGenderText}</td>
             </tr>
             <tr>
               <th>키 / 몸무게</th>
               <td>${bodySizeText}</td>
               <th>결혼 상태</th>
-              <td>${escapeHtml(worker.maritalStatus) || "-"}</td>
+              <td>${formatCellHtml(selectedFields, "maritalStatus", worker.maritalStatus)}</td>
             </tr>
             <tr>
               <th>가족 사항</th>
-              <td colspan="3">${escapeHtml(worker.familyInfo) || "-"}</td>
+              <td colspan="3">${formatCellHtml(selectedFields, "familyInfo", worker.familyInfo)}</td>
             </tr>
             <tr>
               <th>체류자격(비자)</th>
-              <td>${escapeHtml(worker.visaType) || "-"} (만료: ${escapeHtml(worker.visaExpiry) || "-"})</td>
+              <td>${visaText}</td>
               <th>한국어 수준</th>
-              <td>${escapeHtml(worker.koreanLevel) || "-"}</td>
+              <td>${formatCellHtml(selectedFields, "koreanLevel", worker.koreanLevel)}</td>
             </tr>
             <tr>
               <th>연락처</th>
-              <td>${escapeHtml(worker.phone) || "-"}</td>
+              <td>${formatCellHtml(selectedFields, "phone", worker.phone)}</td>
               <th>E-Mail</th>
-              <td>${escapeHtml(worker.email) || "-"}</td>
+              <td>${formatCellHtml(selectedFields, "email", worker.email)}</td>
             </tr>
             <tr>
               <th>현 거주지</th>
-              <td colspan="3">${escapeHtml(worker.address) || "-"}</td>
+              <td colspan="3">${formatCellHtml(selectedFields, "address", worker.address)}</td>
             </tr>
           </tbody>
         </table>
@@ -177,15 +248,15 @@ export function buildResumeHtml(worker) {
         <tbody>
           <tr>
             <th>최종 학력</th>
-            <td>${escapeHtml(worker.education) || "-"}</td>
+            <td>${formatCellHtml(selectedFields, "education", worker.education)}</td>
             <th>희망 직종</th>
-            <td>${escapeHtml(worker.desiredJob) || "-"}</td>
+            <td>${formatCellHtml(selectedFields, "desiredJob", worker.desiredJob)}</td>
           </tr>
           <tr>
             <th>희망 지역</th>
-            <td>${escapeHtml(worker.desiredRegion) || "-"}</td>
+            <td>${formatCellHtml(selectedFields, "desiredRegion", worker.desiredRegion)}</td>
             <th>희망 급여</th>
-            <td>${escapeHtml(worker.desiredSalary) || "-"}</td>
+            <td>${formatCellHtml(selectedFields, "desiredSalary", worker.desiredSalary)}</td>
           </tr>
         </tbody>
       </table>
@@ -237,10 +308,10 @@ export function buildResumeHtml(worker) {
 }
 
 // 인쇄 전용 영역에 이력서를 렌더링한 뒤 브라우저 인쇄(PDF 저장 포함) 대화상자를 엽니다.
-export function printWorkerResume(worker) {
+export function printWorkerResume(worker, selectedFields = null) {
   const printArea = document.getElementById("print-resume-area");
   if (!printArea) return;
-  printArea.innerHTML = buildResumeHtml(worker);
+  printArea.innerHTML = buildResumeHtml(worker, selectedFields);
   window.print();
 }
 

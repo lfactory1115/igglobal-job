@@ -57,5 +57,10 @@ service cloud.firestore {
     match /companies/{companyId} {
       allow read, write: if isAllowedAdmin();
     }
+
+    // 이력서 출력 항목 프리셋 컬렉션 (등록된 관리자 전체가 실시간으로 공유)
+    match /resumePresets/{presetId} {
+      allow read, write: if isAllowedAdmin();
+    }
   }
 }

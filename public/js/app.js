@@ -6,7 +6,7 @@ import {
   signInWithPopup,
   signOut,
   onAuthStateChanged
-} from "./firebase-config.js?v=261208_3";
+} from "./firebase-config.js?v=261220_1";
 import {
   VISA_TYPES,
   WORKER_STATUSES,
@@ -21,7 +21,7 @@ import {
   getStatusBadgeClass,
   compressImageFile,
   exportWorkersToCsv
-} from "./utils.js?v=261208_3";
+} from "./utils.js?v=261220_1";
 import {
   normalizeEmail,
   checkIsAdminEmail,
@@ -40,11 +40,24 @@ import {
   deleteCompany,
   subscribeAdmins,
   addAdminEmail,
-  removeAdminEmail
-} from "./db.js?v=261208_3";
-import { printWorkerResume, printWorkerDocuments } from "./resume-print.js?v=261208_3";
-import { scanResumeDocx } from "./resume-scanner.js?v=261208_3";
-import { exportWorkerResumeDocx } from "./resume-docx.js?v=261208_3";
+  removeAdminEmail,
+  subscribeResumePresets,
+  saveResumePreset,
+  deleteResumePreset
+} from "./db.js?v=261220_1";
+import {
+  RESUME_FIELD_GROUPS,
+  RESUME_FIELD_KEYS,
+  createAllSelectedFields,
+  normalizeSelectedFields,
+  countSelectedFields,
+  areFieldSelectionsEqual,
+  loadLastSelectedFields,
+  saveLastSelectedFields
+} from "./resume-options.js?v=261220_1";
+import { buildResumeHtml, printWorkerResume, printWorkerDocuments } from "./resume-print.js?v=261220_1";
+import { scanResumeDocx } from "./resume-scanner.js?v=261220_1";
+import { exportWorkerResumeDocx } from "./resume-docx.js?v=261220_1";
 
 // 애플리케이션 전역 상태를 한곳에서 관리합니다.
 const state = {
@@ -52,6 +65,7 @@ const state = {
   workers: [],
   companies: [],
   admins: [],
+  resumePresets: [],
   currentView: "dashboard",
   searchQuery: "",
   filters: {
@@ -68,6 +82,12 @@ const state = {
   },
   editingCompanyId: null,
   pendingDeleteDocKey: null,
+  resumeOutput: {
+    payload: null,
+    mode: "print",
+    selectedFields: loadLastSelectedFields(),
+    activePresetId: null
+  },
   unsubscribers: []
 };
 
@@ -97,6 +117,7 @@ const dom = {
   companyModalBackdrop: document.getElementById("company-modal-backdrop"),
   companyForm: document.getElementById("company-form"),
   companyWorkersModalBackdrop: document.getElementById("company-workers-modal-backdrop"),
+  resumeOutputModalBackdrop: document.getElementById("resume-output-modal-backdrop"),
   lightboxBackdrop: document.getElementById("lightbox-backdrop"),
   lightboxImg: document.getElementById("lightbox-img"),
   lightboxTitle: document.getElementById("lightbox-title"),
@@ -1198,6 +1219,12 @@ function startAuthorizedSession(user) {
     subscribeAdmins((list) => {
       state.admins = list;
       renderAdminsList();
+    }, handleFirestoreError),
+    subscribeResumePresets((list) => {
+      state.resumePresets = list;
+      if (!dom.resumeOutputModalBackdrop.classList.contains("hidden")) {
+        renderResumePresetsList();
+      }
     }, handleFirestoreError)
   );
 
@@ -1216,6 +1243,144 @@ function startAuthorizedSession(user) {
         console.error("기존 계정 자동 등록 중 오류:", err);
       });
   }
+}
+
+// 이력서 출력 항목 선택 모달의 24개 개별 체크박스를 그룹별로 렌더링합니다.
+function renderResumeFieldChecklist() {
+  const container = document.getElementById("resume-fields-checklist");
+  if (!container) return;
+
+  const selected = normalizeSelectedFields(state.resumeOutput.selectedFields);
+  container.innerHTML = RESUME_FIELD_GROUPS.map(
+    (group) => `
+      <div class="resume-field-group">
+        <h3 class="resume-field-group-title">${escapeHtml(group.title)}</h3>
+        <div class="resume-field-grid">
+          ${group.fields
+            .map(({ key, label }) => {
+              const checked = Boolean(selected[key]);
+              return `
+                <label class="resume-field-item${checked ? "" : " unchecked"}">
+                  <input type="checkbox" data-resume-field="${escapeHtml(key)}" ${checked ? "checked" : ""} />
+                  <span>${escapeHtml(label)}</span>
+                </label>
+              `;
+            })
+            .join("")}
+        </div>
+      </div>
+    `
+  ).join("");
+}
+
+// 우측 실시간 A4 미리보기와 선택 개수 배지를 현재 체크 상태에 맞춰 갱신합니다.
+function renderResumeLivePreview() {
+  const previewEl = document.getElementById("resume-output-live-preview");
+  const countBadge = document.getElementById("resume-output-count-badge");
+  const selected = normalizeSelectedFields(state.resumeOutput.selectedFields);
+
+  if (countBadge) {
+    const count = countSelectedFields(selected);
+    countBadge.textContent = `${count} / ${RESUME_FIELD_KEYS.length} 항목 선택`;
+  }
+
+  if (previewEl && state.resumeOutput.payload) {
+    previewEl.innerHTML = buildResumeHtml(state.resumeOutput.payload, selected);
+  }
+
+  saveLastSelectedFields(selected);
+}
+
+// Firestore에 저장된 이력서 출력 프리셋 원클릭 버튼 목록과 편집 바 상태를 렌더링합니다.
+function renderResumePresetsList() {
+  const listEl = document.getElementById("resume-presets-list");
+  const updateBtn = document.getElementById("btn-resume-preset-update");
+  const clearEditBtn = document.getElementById("btn-resume-preset-clear-edit");
+  const hintEl = document.getElementById("resume-preset-edit-hint");
+  if (!listEl) return;
+
+  // 선택 중이던 프리셋이 다른 관리자 등에 의해 삭제된 경우 편집 상태를 초기화합니다.
+  const activePreset = state.resumePresets.find((p) => p.id === state.resumeOutput.activePresetId) || null;
+  if (!activePreset && state.resumeOutput.activePresetId) {
+    state.resumeOutput.activePresetId = null;
+  }
+
+  if (state.resumePresets.length === 0) {
+    listEl.innerHTML = `<span class="resume-presets-empty">등록된 프리셋이 없습니다. 아래에서 이름을 입력해 첫 프리셋을 등록해 보세요.</span>`;
+  } else {
+    listEl.innerHTML = state.resumePresets
+      .map((preset) => {
+        const isActive = preset.id === state.resumeOutput.activePresetId;
+        const selectedCount = countSelectedFields(preset.fields);
+        return `
+          <div class="resume-preset-chip${isActive ? " active" : ""}">
+            <button
+              type="button"
+              class="resume-preset-chip-apply"
+              data-apply-resume-preset="${escapeHtml(preset.id)}"
+              title="${escapeHtml(preset.name)} (${selectedCount}개 항목 선택)"
+            >${escapeHtml(preset.name)}</button>
+            <button
+              type="button"
+              class="resume-preset-chip-delete"
+              data-delete-resume-preset="${escapeHtml(preset.id)}"
+              aria-label="${escapeHtml(preset.name)} 프리셋 삭제"
+              title="프리셋 삭제"
+            >✕</button>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  if (updateBtn) updateBtn.disabled = !activePreset;
+  if (clearEditBtn) clearEditBtn.classList.toggle("hidden", !activePreset);
+  if (hintEl) {
+    hintEl.textContent = activePreset
+      ? `현재 '${activePreset.name}' 프리셋을 편집 중입니다. 항목이나 이름을 수정한 뒤 '선택 프리셋 수정'을 눌러 저장하세요.`
+      : "원하는 항목을 체크한 뒤 이름을 입력해 프리셋으로 등록하거나, 기존 프리셋을 클릭해 직접 편집할 수 있습니다.";
+  }
+}
+
+// 이력서 출력 항목 선택 및 실시간 A4 미리보기 모달을 엽니다.
+function openResumeOutputModal(payload, mode = "print") {
+  state.resumeOutput.payload = payload;
+  state.resumeOutput.mode = mode;
+  state.resumeOutput.selectedFields = loadLastSelectedFields();
+
+  // 현재 체크 상태와 완전히 일치하는 프리셋이 있으면 자동으로 선택 표시합니다.
+  const matchedPreset = state.resumePresets.find((preset) =>
+    areFieldSelectionsEqual(preset.fields, state.resumeOutput.selectedFields)
+  );
+  state.resumeOutput.activePresetId = matchedPreset ? matchedPreset.id : null;
+
+  const nameInput = document.getElementById("resume-preset-name-input");
+  if (nameInput) {
+    nameInput.value = matchedPreset ? matchedPreset.name : "";
+  }
+
+  const workerBadge = document.getElementById("resume-output-worker-badge");
+  if (workerBadge) {
+    workerBadge.textContent = payload.nameKo || payload.nameEn || "근로자";
+  }
+
+  // 어떤 버튼으로 모달을 열었는지에 따라 기본 실행 버튼을 강조합니다.
+  const confirmPrintBtn = document.getElementById("btn-confirm-resume-print");
+  const confirmWordBtn = document.getElementById("btn-confirm-resume-word");
+  if (confirmPrintBtn && confirmWordBtn) {
+    confirmPrintBtn.className = `btn ${mode === "print" ? "btn-primary" : "btn-secondary"}`;
+    confirmWordBtn.className = `btn ${mode === "word" ? "btn-primary" : "btn-secondary"}`;
+  }
+
+  renderResumePresetsList();
+  renderResumeFieldChecklist();
+  renderResumeLivePreview();
+  dom.resumeOutputModalBackdrop.classList.remove("hidden");
+}
+
+// 이력서 출력 항목 선택 모달을 닫습니다.
+function closeResumeOutputModal() {
+  dom.resumeOutputModalBackdrop.classList.add("hidden");
 }
 
 // 이벤트 리스너를 한곳에서 바인딩합니다.
@@ -1340,27 +1505,185 @@ function bindEvents() {
   };
 
   document.getElementById("btn-print-resume").addEventListener("click", () => {
-    printWorkerResume(collectResumeOutputPayload());
+    openResumeOutputModal(collectResumeOutputPayload(), "print");
   });
 
-  // 현재 근로자 이력서를 정식 Microsoft Word(.docx) 파일로 생성해 다운로드합니다.
+  // 현재 근로자 이력서를 정식 Microsoft Word(.docx) 파일로 출력하기 전에 항목 선택 및 미리보기 모달을 엽니다.
   const exportWordBtnEl = document.getElementById("btn-export-word");
   if (exportWordBtnEl) {
-    exportWordBtnEl.addEventListener("click", async () => {
-      const originalLabel = exportWordBtnEl.textContent;
-      exportWordBtnEl.disabled = true;
-      exportWordBtnEl.textContent = "생성 중...";
-      try {
-        const filename = await exportWorkerResumeDocx(collectResumeOutputPayload());
-        showToast(`Word 이력서(${filename})가 다운로드되었습니다.`);
-      } catch (err) {
-        showToast(`Word 출력 오류: ${err.message}`, true);
-      } finally {
-        exportWordBtnEl.disabled = false;
-        exportWordBtnEl.textContent = originalLabel;
-      }
+    exportWordBtnEl.addEventListener("click", () => {
+      openResumeOutputModal(collectResumeOutputPayload(), "word");
     });
   }
+
+  // 이력서 출력 항목 선택 모달 닫기 및 취소 버튼
+  document.getElementById("btn-close-resume-output-modal").addEventListener("click", closeResumeOutputModal);
+  document.getElementById("btn-cancel-resume-output").addEventListener("click", closeResumeOutputModal);
+
+  // 전체 선택 / 전체 해제 빠른 버튼
+  document.getElementById("btn-resume-select-all").addEventListener("click", () => {
+    state.resumeOutput.selectedFields = createAllSelectedFields(true);
+    renderResumeFieldChecklist();
+    renderResumeLivePreview();
+  });
+  document.getElementById("btn-resume-deselect-all").addEventListener("click", () => {
+    state.resumeOutput.selectedFields = createAllSelectedFields(false);
+    renderResumeFieldChecklist();
+    renderResumeLivePreview();
+  });
+
+  // 24개 개별 항목 체크박스 변경 시 실시간 A4 미리보기를 즉시 갱신합니다.
+  document.getElementById("resume-fields-checklist").addEventListener("change", (e) => {
+    const checkbox = e.target.closest('input[type="checkbox"][data-resume-field]');
+    if (!checkbox) return;
+    const key = checkbox.dataset.resumeField;
+    state.resumeOutput.selectedFields[key] = checkbox.checked;
+    const itemLabel = checkbox.closest(".resume-field-item");
+    if (itemLabel) {
+      itemLabel.classList.toggle("unchecked", !checkbox.checked);
+    }
+    renderResumeLivePreview();
+  });
+
+  // Firestore 프리셋 원클릭 적용 및 삭제 이벤트 위임
+  document.getElementById("resume-presets-list").addEventListener("click", async (e) => {
+    const applyBtn = e.target.closest("[data-apply-resume-preset]");
+    if (applyBtn) {
+      const presetId = applyBtn.dataset.applyResumePreset;
+      const preset = state.resumePresets.find((p) => p.id === presetId);
+      if (!preset) return;
+
+      state.resumeOutput.activePresetId = preset.id;
+      state.resumeOutput.selectedFields = normalizeSelectedFields(preset.fields);
+      const nameInput = document.getElementById("resume-preset-name-input");
+      if (nameInput) nameInput.value = preset.name || "";
+
+      renderResumePresetsList();
+      renderResumeFieldChecklist();
+      renderResumeLivePreview();
+      showToast(`'${preset.name}' 프리셋을 적용했습니다.`);
+      return;
+    }
+
+    const deleteBtn = e.target.closest("[data-delete-resume-preset]");
+    if (deleteBtn) {
+      const presetId = deleteBtn.dataset.deleteResumePreset;
+      const preset = state.resumePresets.find((p) => p.id === presetId);
+      if (!preset) return;
+      if (!window.confirm(`'${preset.name}' 프리셋을 삭제하시겠습니까?\n(모든 관리자의 목록에서 함께 삭제됩니다.)`)) {
+        return;
+      }
+      try {
+        await deleteResumePreset(presetId);
+        if (state.resumeOutput.activePresetId === presetId) {
+          state.resumeOutput.activePresetId = null;
+          const nameInput = document.getElementById("resume-preset-name-input");
+          if (nameInput) nameInput.value = "";
+        }
+        showToast(`'${preset.name}' 프리셋이 삭제되었습니다.`);
+      } catch (err) {
+        showToast(`프리셋 삭제 오류: ${err.message}`, true);
+      }
+    }
+  });
+
+  // 현재 체크박스 상태를 새 Firestore 프리셋으로 등록합니다.
+  document.getElementById("btn-resume-preset-save-new").addEventListener("click", async () => {
+    const nameInput = document.getElementById("resume-preset-name-input");
+    const name = nameInput?.value.trim() || "";
+    if (!name) {
+      showToast("등록할 프리셋 이름을 입력해 주세요.", true);
+      nameInput?.focus();
+      return;
+    }
+
+    const saveBtn = document.getElementById("btn-resume-preset-save-new");
+    saveBtn.disabled = true;
+    try {
+      const createdId = await saveResumePreset(
+        null,
+        {
+          name,
+          fields: normalizeSelectedFields(state.resumeOutput.selectedFields)
+        },
+        state.user?.email
+      );
+      state.resumeOutput.activePresetId = createdId;
+      renderResumePresetsList();
+      showToast(`'${name}' 프리셋이 클라우드에 등록되었습니다.`);
+    } catch (err) {
+      showToast(`프리셋 등록 오류: ${err.message}`, true);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  // 선택된 기존 Firestore 프리셋의 이름과 항목 구성을 현재 상태로 덮어쓰기 수정합니다.
+  document.getElementById("btn-resume-preset-update").addEventListener("click", async () => {
+    const presetId = state.resumeOutput.activePresetId;
+    if (!presetId) return;
+
+    const nameInput = document.getElementById("resume-preset-name-input");
+    const name = nameInput?.value.trim() || "";
+    if (!name) {
+      showToast("수정할 프리셋 이름을 입력해 주세요.", true);
+      nameInput?.focus();
+      return;
+    }
+
+    const updateBtn = document.getElementById("btn-resume-preset-update");
+    updateBtn.disabled = true;
+    try {
+      await saveResumePreset(
+        presetId,
+        {
+          name,
+          fields: normalizeSelectedFields(state.resumeOutput.selectedFields)
+        },
+        state.user?.email
+      );
+      showToast(`'${name}' 프리셋이 수정되었습니다.`);
+    } catch (err) {
+      showToast(`프리셋 수정 오류: ${err.message}`, true);
+    } finally {
+      updateBtn.disabled = !state.resumeOutput.activePresetId;
+    }
+  });
+
+  // 현재 편집 중인 프리셋 선택 상태를 해제합니다.
+  document.getElementById("btn-resume-preset-clear-edit").addEventListener("click", () => {
+    state.resumeOutput.activePresetId = null;
+    const nameInput = document.getElementById("resume-preset-name-input");
+    if (nameInput) nameInput.value = "";
+    renderResumePresetsList();
+  });
+
+  // 모달 하단 'A4 이력서 인쇄/PDF' 실행 버튼
+  document.getElementById("btn-confirm-resume-print").addEventListener("click", () => {
+    if (!state.resumeOutput.payload) return;
+    printWorkerResume(state.resumeOutput.payload, state.resumeOutput.selectedFields);
+  });
+
+  // 모달 하단 '이력서 Word 출력' 실행 버튼
+  const confirmWordBtnEl = document.getElementById("btn-confirm-resume-word");
+  confirmWordBtnEl.addEventListener("click", async () => {
+    if (!state.resumeOutput.payload) return;
+    const originalLabel = confirmWordBtnEl.textContent;
+    confirmWordBtnEl.disabled = true;
+    confirmWordBtnEl.textContent = "생성 중...";
+    try {
+      const filename = await exportWorkerResumeDocx(
+        state.resumeOutput.payload,
+        state.resumeOutput.selectedFields
+      );
+      showToast(`Word 이력서(${filename})가 다운로드되었습니다.`);
+    } catch (err) {
+      showToast(`Word 출력 오류: ${err.message}`, true);
+    } finally {
+      confirmWordBtnEl.disabled = false;
+      confirmWordBtnEl.textContent = originalLabel;
+    }
+  });
 
   // 등록된 서류 사본 이미지만 선별하여 A4 인쇄/PDF 출력을 실행합니다.
   document.getElementById("btn-print-docs").addEventListener("click", () => {

@@ -12,7 +12,7 @@ import {
   orderBy,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
-import { db, SUPER_ADMIN_EMAIL } from "./firebase-config.js?v=261208_3";
+import { db, SUPER_ADMIN_EMAIL } from "./firebase-config.js?v=261220_1";
 
 // 화이트리스트 전환 이전(개방형 테스트 기간)에 한 번이라도 Google 로그인 이력이 확인된 기존 계정 목록입니다.
 // 최고 관리자 최초 접속 시 1회만 admins 컬렉션으로 자동 이관되며, 이후 수동 삭제 시 재등록되지 않습니다.
@@ -311,4 +311,49 @@ export async function addAdminEmail(email, memo, actorEmail) {
 // 보조 관리자 이메일을 허용 목록에서 제거합니다.
 export async function removeAdminEmail(email) {
   return deleteDoc(doc(db, "admins", normalizeEmail(email)));
+}
+
+// 이력서 출력 항목 프리셋 목록을 실시간 구독합니다. (등록 시각 오름차순 정렬)
+export function subscribeResumePresets(onData, onError) {
+  return onSnapshot(
+    collection(db, "resumePresets"),
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => {
+          const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : Number.MAX_SAFE_INTEGER;
+          const timeB = b.createdAt?.toMillis ? b.createdAt.toMillis() : Number.MAX_SAFE_INTEGER;
+          if (timeA !== timeB) return timeA - timeB;
+          return String(a.name || "").localeCompare(String(b.name || ""), "ko");
+        });
+      onData(list);
+    },
+    onError
+  );
+}
+
+// 이력서 출력 항목 프리셋을 저장(신규 등록 또는 기존 프리셋 수정)합니다.
+export async function saveResumePreset(presetId, payload, userEmail) {
+  const data = {
+    name: String(payload?.name || "").trim(),
+    fields: payload?.fields || {},
+    updatedAt: serverTimestamp(),
+    updatedBy: normalizeEmail(userEmail)
+  };
+
+  if (presetId) {
+    await setDoc(doc(db, "resumePresets", presetId), data, { merge: true });
+    return presetId;
+  }
+
+  data.createdAt = serverTimestamp();
+  data.createdBy = normalizeEmail(userEmail);
+  const created = await addDoc(collection(db, "resumePresets"), data);
+  return created.id;
+}
+
+// 이력서 출력 항목 프리셋을 삭제합니다.
+export async function deleteResumePreset(presetId) {
+  if (!presetId) return;
+  return deleteDoc(doc(db, "resumePresets", presetId));
 }
